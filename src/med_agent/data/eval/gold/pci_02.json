@@ -1,0 +1,230 @@
+{
+  "patient": {
+    "name": null,
+    "sex": "女",
+    "age": "63岁",
+    "evidence": [
+      {
+        "quote": "我今年63岁，女的。",
+        "turn": 2
+      }
+    ]
+  },
+  "chief_complaint": {
+    "text": "PCI术后1年，活动后胸闷1个月",
+    "duration": "1个月",
+    "evidence": [
+      {
+        "quote": "我去年做过支架，最近1个月又有点胸闷，快走的时候明显，休息后能缓解。",
+        "turn": 4
+      }
+    ]
+  },
+  "present_illness": {
+    "summary": "患者PCI术后1年，近1个月出现活动后胸闷，快走时明显，休息后可缓解；无出汗、晕厥。",
+    "onset": "1个月",
+    "symptoms": [
+      "胸闷"
+    ],
+    "aggravating_factors": [
+      "活动",
+      "快走"
+    ],
+    "relieving_factors": [
+      "休息"
+    ],
+    "associated_symptoms": [],
+    "treatment_history": null,
+    "evidence": [
+      {
+        "quote": "我去年做过支架，最近1个月又有点胸闷，快走的时候明显，休息后能缓解。",
+        "turn": 4
+      },
+      {
+        "quote": "没有出汗，也没有晕厥，胸痛一般几分钟就好了。",
+        "turn": 6
+      }
+    ]
+  },
+  "past_history": {
+    "conditions": [
+      {
+        "name": "冠心病",
+        "present": true,
+        "duration": "2年",
+        "detail": "PCI术后",
+        "evidence": [
+          {
+            "quote": "冠心病有2年，没有高血压，没有糖尿病。没有药物过敏，去年做过支架。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "高血压",
+        "present": false,
+        "duration": null,
+        "detail": "否认高血压",
+        "evidence": [
+          {
+            "quote": "冠心病有2年，没有高血压，没有糖尿病。没有药物过敏，去年做过支架。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "糖尿病",
+        "present": false,
+        "duration": null,
+        "detail": "否认糖尿病",
+        "evidence": [
+          {
+            "quote": "冠心病有2年，没有高血压，没有糖尿病。没有药物过敏，去年做过支架。",
+            "turn": 8
+          }
+        ]
+      }
+    ],
+    "medications": [
+      {
+        "name": "阿司匹林",
+        "dose": "100mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃阿司匹林100mg，每天一次，口服；氯吡格雷75mg，每天一次，口服；阿托伐他汀20mg，每晚一次，口服。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "氯吡格雷",
+        "dose": "75mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃阿司匹林100mg，每天一次，口服；氯吡格雷75mg，每天一次，口服；阿托伐他汀20mg，每晚一次，口服。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "阿托伐他汀",
+        "dose": "20mg",
+        "frequency": "qn",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃阿司匹林100mg，每天一次，口服；氯吡格雷75mg，每天一次，口服；阿托伐他汀20mg，每晚一次，口服。",
+            "turn": 14
+          }
+        ]
+      }
+    ],
+    "surgeries": [
+      "冠脉支架植入术"
+    ],
+    "surgery_notes": null,
+    "allergies": [],
+    "allergy_notes": "否认药物过敏",
+    "evidence": [
+      {
+        "quote": "冠心病有2年，没有高血压，没有糖尿病。没有药物过敏，去年做过支架。",
+        "turn": 8
+      }
+    ]
+  },
+  "personal_history": {
+    "smoking": "不吸烟",
+    "alcohol": "偶尔饮酒",
+    "other": null,
+    "evidence": [
+      {
+        "quote": "不吸烟；酒偶尔喝一点。我父亲有冠心病。",
+        "turn": 10
+      }
+    ]
+  },
+  "family_history": {
+    "items": [
+      {
+        "relation": "父亲",
+        "condition": "冠心病",
+        "evidence": [
+          {
+            "quote": "不吸烟；酒偶尔喝一点。我父亲有冠心病。",
+            "turn": 10
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "不吸烟；酒偶尔喝一点。我父亲有冠心病。",
+        "turn": 10
+      }
+    ]
+  },
+  "physical_exam": {
+    "findings": [
+      {
+        "name": "血压",
+        "value": "148/88",
+        "unit": "mmHg",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压148/88 mmHg，心率76次/分。",
+            "turn": 15
+          }
+        ]
+      },
+      {
+        "name": "心率",
+        "value": "76",
+        "unit": "次/分",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压148/88 mmHg，心率76次/分。",
+            "turn": 15
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "我先给您量个血压。……血压148/88 mmHg，心率76次/分。",
+        "turn": 15
+      }
+    ]
+  },
+  "auxiliary_exams": {
+    "items": [
+      {
+        "name": "冠脉造影",
+        "date": "上个月",
+        "result": "支架通畅",
+        "evidence": [
+          {
+            "quote": "上个月复查冠脉造影，提示支架通畅。",
+            "turn": 12
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "上个月复查冠脉造影，提示支架通畅。",
+        "turn": 12
+      }
+    ]
+  },
+  "confidence": {}
+}

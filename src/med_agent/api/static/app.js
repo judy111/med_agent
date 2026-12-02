@@ -1,0 +1,844 @@
+"use strict";
+
+const state = {
+  recordMarkdown: "",
+  extraction: null,
+  validation: null,
+  mode: null,
+  editing: false,
+};
+
+const $ = (selector) => document.querySelector(selector);
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[char]));
+}
+
+function inlineMarkdown(value) {
+  let html = escapeHtml(value);
+  html = html.replace(/`([^`]+)`/g, "<code>$1</code>");
+  html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  html = html.replace(/\[(\d+)\]/g, '<span class="cite">[$1]</span>');
+  return html;
+}
+
+function isTableSeparator(cells) {
+  return cells.length > 0 && cells.every((cell) => /^:?-{2,}:?$/.test(cell.trim()));
+}
+
+function renderTable(lines) {
+  const rows = lines.map((line) =>
+    line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim())
+  );
+  if (!rows.length) return "";
+  const header = rows[0];
+  const body = rows.slice(1).filter((row) => !isTableSeparator(row));
+  const headHtml = `<thead><tr>${header.map((cell) => `<th>${inlineMarkdown(cell)}</th>`).join("")}</tr></thead>`;
+  const bodyHtml = body.length
+    ? `<tbody>${body.map((row) => `<tr>${row.map((cell) => `<td>${inlineMarkdown(cell)}</td>`).join("")}</tr>`).join("")}</tbody>`
+    : "";
+  return `<table class="md-table">${headHtml}${bodyHtml}</table>`;
+}
+
+function isBlockStart(line) {
+  return (
+    /^#{1,3}\s+/.test(line) ||
+    line.startsWith("> ") ||
+    /^[-*]\s+/.test(line) ||
+    line.startsWith("|") ||
+    line === "---"
+  );
+}
+
+function renderMarkdown(markdown) {
+  const lines = String(markdown || "").replace(/\r\n/g, "\n").split("\n");
+  const html = [];
+  let index = 0;
+  while (index < lines.length) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      index += 1;
+      continue;
+    }
+    if (trimmed.startsWith("|")) {
+      const tableLines = [];
+      while (index < lines.length && lines[index].trim().startsWith("|")) {
+        tableLines.push(lines[index]);
+        index += 1;
+      }
+      html.push(renderTable(tableLines));
+      continue;
+    }
+    if (/^###\s+/.test(trimmed)) {
+      html.push(`<h3>${inlineMarkdown(trimmed.replace(/^###\s+/, ""))}</h3>`);
+      index += 1;
+      continue;
+    }
+    if (/^##\s+/.test(trimmed)) {
+      html.push(`<h2>${inlineMarkdown(trimmed.replace(/^##\s+/, ""))}</h2>`);
+      index += 1;
+      continue;
+    }
+    if (/^#\s+/.test(trimmed)) {
+      html.push(`<h1>${inlineMarkdown(trimmed.replace(/^#\s+/, ""))}</h1>`);
+      index += 1;
+      continue;
+    }
+    if (trimmed === "---") {
+      html.push("<hr>");
+      index += 1;
+      continue;
+    }
+    if (trimmed.startsWith("> ")) {
+      const quote = [];
+      while (index < lines.length && lines[index].trim().startsWith("> ")) {
+        quote.push(lines[index].trim().slice(2));
+        index += 1;
+      }
+      html.push(`<blockquote>${quote.map(inlineMarkdown).join("<br>")}</blockquote>`);
+      continue;
+    }
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items = [];
+      while (index < lines.length && /^[-*]\s+/.test(lines[index].trim())) {
+        items.push(lines[index].trim().replace(/^[-*]\s+/, ""));
+        index += 1;
+      }
+      html.push(`<ul>${items.map((item) => `<li>${inlineMarkdown(item)}</li>`).join("")}</ul>`);
+      continue;
+    }
+    const paragraph = [];
+    while (
+      index < lines.length &&
+      lines[index].trim() &&
+      (paragraph.length === 0 || !isBlockStart(lines[index].trim()))
+    ) {
+      paragraph.push(lines[index].trim());
+      index += 1;
+    }
+    html.push(`<p>${paragraph.map(inlineMarkdown).join("<br>")}</p>`);
+  }
+  return html.join("\n");
+}
+
+async function fetchJSON(url, options = {}) {
+  const headers = { ...(options.headers || {}) };
+  if (options.body) headers["Content-Type"] = "application/json";
+  const response = await fetch(url, { ...options, headers });
+  if (!response.ok) {
+    let detail = `请求失败（${response.status}）`;
+    try {
+      const data = await response.json();
+      if (data.detail) detail = typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail);
+    } catch (_) {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+let toastTimer = null;
+function showToast(message) {
+  const toast = $("#toast");
+  toast.textContent = message;
+  toast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    toast.hidden = true;
+  }, 3200);
+}
+
+function safeUrl(url) {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.href : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function applyMode(mode) {
+  state.mode = mode;
+  const badge = $("#modeBadge");
+  const note = $("#modeNote");
+  if (!mode) {
+    badge.textContent = "服务未连接";
+    badge.className = "mode-badge mock";
+    note.textContent = "";
+    return;
+  }
+  badge.textContent = `${mode.provider_label || mode.provider} · ${mode.model || ""}`;
+  badge.className = `mode-badge ${mode.mock ? "mock" : "real"}`;
+  if (mode.mock) {
+    note.textContent = mode.mock_reason || "离线演示模式，抽取质量有限";
+  } else if (mode.provider === "deepseek") {
+    note.textContent = "开发测试：请仅使用合成/脱敏数据";
+  } else {
+    note.textContent = "医院内网模型 · 数据不出院";
+  }
+}
+
+async function loadHealth() {
+  try {
+    const data = await fetchJSON("/api/health");
+    applyMode(data.llm);
+  } catch (error) {
+    applyMode(null);
+    showToast(error.message);
+  }
+}
+
+function setLoading(container, text) {
+  container.innerHTML = `<div class="loading-state"><div class="spinner"></div><span>${escapeHtml(text)}</span></div>`;
+}
+
+function renderError(container, message) {
+  container.innerHTML = `<div class="error-banner">${escapeHtml(message)}</div>`;
+}
+
+function updateCharCount() {
+  const value = $("#dialogueInput").value || "";
+  $("#charCount").textContent = `${value.length} 字`;
+}
+
+async function loadSampleDialogue() {
+  try {
+    const data = await fetchJSON("/api/samples/dialogue");
+    $("#dialogueInput").value = data.dialogue;
+    if (!$("#patientIdInput").value.trim()) {
+      $("#patientIdInput").value = "P-DEMO-001";
+    }
+    if ($("#ragPatientIdInput") && !$("#ragPatientIdInput").value.trim()) {
+      $("#ragPatientIdInput").value = $("#patientIdInput").value;
+    }
+    updateCharCount();
+    showToast("已载入示例对话与演示患者 ID");
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+function verdictInfo(verdict) {
+  if (verdict === "fail") return { cls: "fail", text: "需修改" };
+  if (verdict === "needs_review") return { cls: "review", text: "建议审核" };
+  return { cls: "pass", text: "校验通过" };
+}
+
+const actionLabels = {
+  keep: "保留",
+  re_extract: "定向重抽",
+  human_review: "人工复核",
+  remove: "删除",
+};
+
+function renderIssues(issues, diffs) {
+  if (!issues || !issues.length) {
+    return `<div class="no-issues">规则、工具与 LLM 校验均未发现问题。仍请医生完成最终审核。</div>`;
+  }
+  return `<div class="issue-list">${issues.map((issue) => {
+    const severity = escapeHtml(issue.severity || "info");
+    const type = issue.type ? `<span class="tag">${escapeHtml(issue.type)}</span>` : "";
+    const diff = (diffs || []).find(
+      (item) => item.field === issue.field && item.type === issue.type
+    );
+    const action = diff
+      ? `<span class="tag action ${escapeHtml(diff.suggested_action)}">${escapeHtml(actionLabels[diff.suggested_action] || diff.suggested_action)}</span>`
+      : "";
+    const highRisk = diff && diff.high_risk ? `<span class="tag warn">高风险字段</span>` : "";
+    const quote = issue.source_quote
+      ? `<div class="quote"><strong>原文：</strong>${escapeHtml(issue.source_quote)}</div>`
+      : "";
+    const suggestion = issue.suggestion
+      ? `<div class="suggestion"><strong>建议：</strong>${escapeHtml(issue.suggestion)}</div>`
+      : "";
+    return `<div class="issue ${severity}">
+      <div class="issue-head">
+        <span class="sev ${severity}">${severity.toUpperCase()}</span>
+        <span class="field-path">${escapeHtml(issue.field || "")}</span>
+        ${type}
+        ${action}
+        ${highRisk}
+      </div>
+      <p>${escapeHtml(issue.message || "")}</p>
+      ${suggestion}
+      ${quote}
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function renderTrace(trace) {
+  if (!trace || !trace.length) return "";
+  return `<details class="trace-details">
+    <summary>查看处理轨迹（${trace.length} 个节点）</summary>
+    <pre>${escapeHtml(JSON.stringify(trace, null, 2))}</pre>
+  </details>`;
+}
+
+function currentMarkdown() {
+  const editor = $("#draftEditor");
+  if (editor && !editor.hidden) return editor.value;
+  return state.recordMarkdown;
+}
+
+function renderToolResults(data) {
+  const mappings = data.term_mappings || [];
+  const interactions = data.drug_interaction_findings || [];
+  const events = data.tool_events || [];
+  const mappingHtml = mappings.length
+    ? mappings.map((item) => `
+        <div class="tool-row">
+          <span class="field-path">${escapeHtml(item.term)}</span>
+          <span class="tool-arrow">→</span>
+          <span>${escapeHtml(item.standard_name || "待人工编码")}</span>
+          <span class="tag">${escapeHtml(item.code || "—")}</span>
+          <span class="tag ${item.status === "needs_manual_coding" ? "warn" : ""}">
+            ${item.status === "mapped" ? "已映射" : "待人工编码"}
+          </span>
+        </div>`).join("")
+    : `<p class="muted">没有阳性诊断需要 ICD-10 编码，或工具未返回结果。</p>`;
+  const interactionHtml = interactions.length
+    ? interactions.map((item) => `
+        <div class="interaction-card ${escapeHtml(item.severity)}">
+          <div class="issue-head">
+            <span class="sev ${escapeHtml(item.severity)}">${escapeHtml(item.severity).toUpperCase()}</span>
+            <strong>${escapeHtml((item.drugs || []).join(" + "))}</strong>
+          </div>
+          <p>${escapeHtml(item.mechanism || "")}</p>
+          <div class="suggestion"><strong>建议：</strong>${escapeHtml(item.recommendation || "")}</div>
+          <div class="muted">${escapeHtml(item.source || "")}</div>
+        </div>`).join("")
+    : `<p class="muted">已检查本地相互作用表，未发现表中列出的组合。</p>`;
+  const eventHtml = events.length
+    ? `<div class="tool-events">${events.map((event) => `
+        <span class="tag ${event.status === "ok" ? "" : "warn"}">
+          ${escapeHtml(event.tool)}: ${escapeHtml(event.status)}
+          ${event.latency_ms ? ` · ${Number(event.latency_ms).toFixed(1)}ms` : ""}
+        </span>`).join("")}</div>`
+    : "";
+  return `
+    <div class="tool-section">
+      <h3>ICD-10 编码建议 <span class="muted">（需病案编码员确认）</span></h3>
+      ${mappingHtml}
+    </div>
+    <div class="tool-section">
+      <h3>药物相互作用</h3>
+      ${interactionHtml}
+    </div>
+    <div class="tool-section">
+      <h3>工具调用轨迹</h3>
+      ${eventHtml || '<p class="muted">本次没有工具调用记录。</p>'}
+    </div>
+  `;
+}
+
+function renderEMRResult(data) {
+  state.recordMarkdown = data.record_markdown || "";
+  state.extraction = data.extraction;
+  state.validation = data.validation;
+  state.editing = false;
+
+  const validation = data.validation || {};
+  const summary = validation.summary || {};
+  const humanReview = Boolean(data.human_review_required);
+  const verdict = humanReview
+    ? { cls: "review", text: "待人工复核" }
+    : verdictInfo(validation.verdict);
+  const mode = data.mode || {};
+  const llmChecked = validation.llm_checked ? "LLM 语义校验已启用" : "LLM 语义校验未启用";
+  const mockTag = mode.mock ? `<span class="tag warn">离线演示模式</span>` : "";
+  const confidenceValues = Object.values(data.confidence || {});
+  const lowConfidence = confidenceValues.filter((value) => Number(value) < 0.55).length;
+  const mappings = data.term_mappings || [];
+  const manualCodes = mappings.filter((item) => item.status === "needs_manual_coding").length;
+  const memoryWrite = data.memory_write || {};
+  const memoryRecalled = data.memory_recalled || {};
+  const memoryRecallLabel = [
+    memoryRecalled.diagnoses?.length ? `诊断${memoryRecalled.diagnoses.length}` : "",
+    memoryRecalled.allergies?.length ? `过敏${memoryRecalled.allergies.length}` : "",
+    memoryRecalled.medications?.length ? `用药${memoryRecalled.medications.length}` : "",
+  ].filter(Boolean).join(" / ");
+  const branchLabels = { pass: "通过", re_extract: "定向重抽", human_review: "人工复核" };
+  const branch = data.branch || validation.recommended_action || "unknown";
+  const reviewBanner = humanReview
+    ? `<div class="review-banner">
+        <div>
+          <strong>已转人工复核队列</strong>
+          <p>${escapeHtml(data.review_reason || "高风险字段需要人工确认")}</p>
+        </div>
+        <div class="toolbar" style="margin:0">
+          ${data.review_item_id ? `<span class="tag">#${escapeHtml(data.review_item_id)}</span>` : ""}
+          <button id="goReviewBtn" class="btn ghost small" type="button">查看复核队列</button>
+        </div>
+      </div>`
+    : "";
+
+  const container = $("#emrResult");
+  container.innerHTML = `
+    <div class="result-head">
+      <div>
+        <span class="verdict ${verdict.cls}">${verdict.text}</span>
+        <h2 class="result-title">${humanReview ? "病历已转人工复核" : "病历草稿已生成"}</h2>
+        <div class="result-meta">${escapeHtml(data.model_label || mode.model || "")} · ${escapeHtml(llmChecked)}</div>
+      </div>
+      <div class="toolbar" style="margin:0">
+        <button id="exportBtn" class="btn primary small" type="button">${humanReview ? "导出草稿 DOCX" : "导出 DOCX"}</button>
+      </div>
+    </div>
+    ${reviewBanner}
+    <div class="mode-strip">
+      ${mockTag}
+      <span class="tag ${humanReview ? "warn" : ""}">编排：${escapeHtml(branchLabels[branch] || branch)}</span>
+      <span class="tag">${data.finalized ? "已定稿" : "未定稿"}</span>
+      <span class="tag">问题 ${validation.issues ? validation.issues.length : 0} 条</span>
+      ${lowConfidence ? `<span class="tag warn">低置信度字段 ${lowConfidence}</span>` : ""}
+      ${mappings.length ? `<span class="tag">ICD 映射 ${mappings.length - manualCodes}/${mappings.length}</span>` : ""}
+      ${manualCodes ? `<span class="tag warn">待人工编码 ${manualCodes}</span>` : ""}
+      ${memoryRecallLabel ? `<span class="tag">记忆召回 ${escapeHtml(memoryRecallLabel)}</span>` : ""}
+      ${memoryWrite.written ? `<span class="tag">患者记忆已写回</span>` : ""}
+      <span class="tag">${escapeHtml(llmChecked)}</span>
+      ${data.prompt_version ? `<span class="tag">${escapeHtml(data.prompt_version)}</span>` : ""}
+      ${data.thread_id ? `<span class="tag">trace ${escapeHtml(data.thread_id.slice(0, 8))}</span>` : ""}
+    </div>
+    <div class="summary-grid">
+      <div class="stat critical"><strong>${summary.critical || 0}</strong><span>严重</span></div>
+      <div class="stat major"><strong>${summary.major || 0}</strong><span>重要</span></div>
+      <div class="stat minor"><strong>${summary.minor || 0}</strong><span>一般</span></div>
+      <div class="stat info"><strong>${summary.info || 0}</strong><span>提示</span></div>
+    </div>
+    <div class="result-tabs">
+      <button class="result-tab active" data-pane="draft" type="button">病历草稿</button>
+      <button class="result-tab" data-pane="json" type="button">抽取 JSON</button>
+      <button class="result-tab" data-pane="validation" type="button">校验/差异报告</button>
+      <button class="result-tab" data-pane="tools" type="button">工具结果</button>
+    </div>
+    <div id="pane-draft" class="result-pane active">
+      ${humanReview ? '<div class="insufficient">该病历未通过自动校验，已进入人工复核队列；当前导出仅为草稿。</div>' : ""}
+      <div class="toolbar">
+        <button id="editDraftBtn" class="btn ghost small" type="button">编辑病历</button>
+      </div>
+      <div id="draftView" class="md-body">${renderMarkdown(state.recordMarkdown)}</div>
+      <textarea id="draftEditor" class="draft-editor" hidden></textarea>
+    </div>
+    <div id="pane-json" class="result-pane">
+      <pre>${escapeHtml(JSON.stringify(data.extraction, null, 2))}</pre>
+    </div>
+    <div id="pane-validation" class="result-pane">
+      ${renderIssues(validation.issues, validation.diffs)}
+      ${renderTrace(data.trace)}
+    </div>
+    <div id="pane-tools" class="result-pane">
+      ${renderToolResults(data)}
+    </div>
+  `;
+
+  container.querySelectorAll(".result-tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      container.querySelectorAll(".result-tab").forEach((item) => item.classList.remove("active"));
+      container.querySelectorAll(".result-pane").forEach((item) => item.classList.remove("active"));
+      button.classList.add("active");
+      const pane = container.querySelector(`#pane-${button.dataset.pane}`);
+      if (pane) pane.classList.add("active");
+    });
+  });
+
+  const editButton = $("#editDraftBtn");
+  const editor = $("#draftEditor");
+  const view = $("#draftView");
+  editButton.addEventListener("click", () => {
+    if (!state.editing) {
+      state.editing = true;
+      editor.value = state.recordMarkdown;
+      editor.hidden = false;
+      view.hidden = true;
+      editButton.textContent = "完成编辑";
+    } else {
+      state.editing = false;
+      state.recordMarkdown = editor.value;
+      editor.hidden = true;
+      view.hidden = false;
+      view.innerHTML = renderMarkdown(state.recordMarkdown);
+      editButton.textContent = "编辑病历";
+      showToast("病历草稿已更新，导出时使用当前编辑内容");
+    }
+  });
+
+  $("#exportBtn").addEventListener("click", exportDocx);
+  const goReviewBtn = $("#goReviewBtn");
+  if (goReviewBtn) {
+    goReviewBtn.addEventListener("click", () => {
+      switchTab("review");
+      loadReviewQueue();
+    });
+  }
+  if (humanReview) loadReviewQueue();
+}
+
+async function generateEMR() {
+  const dialogue = $("#dialogueInput").value.trim();
+  if (!dialogue) {
+    showToast("请先粘贴医患对话");
+    return;
+  }
+  const button = $("#generateBtn");
+  button.disabled = true;
+  button.textContent = "生成中…";
+  setLoading($("#emrResult"), "正在抽取 → 校验 → 按差异报告决定重抽或人工复核…");
+  try {
+    const data = await fetchJSON("/api/emr/generate", {
+      method: "POST",
+      body: JSON.stringify({
+        dialogue,
+        patient_id: $("#patientIdInput").value.trim() || null,
+      }),
+    });
+    applyMode(data.mode);
+    renderEMRResult(data);
+    if (data.human_review_required) {
+      showToast("已转人工复核队列，请查看“复核队列”");
+    } else {
+      showToast("病历草稿已生成，请核对校验报告");
+    }
+  } catch (error) {
+    renderError($("#emrResult"), error.message);
+    showToast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "生成病历";
+  }
+}
+
+async function exportDocx() {
+  const markdown = currentMarkdown();
+  if (!markdown.trim()) {
+    showToast("没有可导出的病历内容");
+    return;
+  }
+  const button = $("#exportBtn");
+  const original = button.textContent;
+  button.disabled = true;
+  button.textContent = "导出中…";
+  try {
+    const response = await fetch("/api/emr/export", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ record_markdown: markdown, filename: "emr_draft.docx" }),
+    });
+    if (!response.ok) {
+      let detail = `导出失败（${response.status}）`;
+      try {
+        const data = await response.json();
+        if (data.detail) detail = data.detail;
+      } catch (_) {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "心血管内科门诊病历_草稿.docx";
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    showToast("已导出 DOCX，请医生审核后归档");
+  } catch (error) {
+    showToast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = original;
+  }
+}
+
+function guidelineLabel(item) {
+  const yearSuffix =
+    item.year && !String(item.guideline || "").includes(String(item.year))
+      ? `（${item.year}）`
+      : "";
+  return `《${escapeHtml(item.guideline)}》${yearSuffix}`;
+}
+
+function renderCitationList(citations) {
+  if (!citations || !citations.length) return "";
+  return `<div class="citation-list">${citations.map((citation) => {
+    const url = safeUrl(citation.source_url);
+    const link = url
+      ? `<a href="${escapeHtml(url)}" target="_blank" rel="noreferrer">查看指南来源 ↗</a>`
+      : "";
+    const recClass = citation.recommendation_class
+      ? `<span class="tag">${escapeHtml(citation.recommendation_class)} 类推荐</span>`
+      : "";
+    const evidenceLevel = citation.evidence_level
+      ? `<span class="tag">${escapeHtml(citation.evidence_level)} 级证据</span>`
+      : "";
+    return `<div class="citation-card">
+      <h3>[${citation.id}] ${guidelineLabel(citation)}</h3>
+      <div class="meta">${escapeHtml(citation.section || "未标注章节")}${citation.page ? ` · 第 ${escapeHtml(citation.page)} 页` : ""}</div>
+      ${(recClass || evidenceLevel) ? `<div class="mode-strip">${recClass}${evidenceLevel}</div>` : ""}
+      <div class="excerpt">${escapeHtml(citation.quote)}</div>
+      ${link}
+    </div>`;
+  }).join("")}</div>`;
+}
+
+function renderRAGResult(data) {
+  const container = $("#ragResult");
+  const mode = data.mode || {};
+  const citations = data.citations || [];
+  const chunks = data.chunks || [];
+  const rewritten = data.rewritten_query && data.rewritten_query !== data.query
+    ? `<span class="tag">改写：${escapeHtml(data.rewritten_query)}</span>`
+    : "";
+  const mockTag = mode.mock ? `<span class="tag warn">离线演示模式</span>` : "";
+  const providerTag = mode.mock
+    ? ""
+    : `<span class="tag">${escapeHtml(mode.provider_label || mode.provider || "")}</span>`;
+  const warning = data.insufficient_evidence
+    ? `<div class="insufficient">${
+        data.low_retrieval_confidence
+          ? "检索置信度较低，系统已拒绝生成结论性回答。"
+          : "当前指南库未检索到足够依据。"
+      }请补充更具体的疾病、人群或药物信息，或查阅原始指南。</div>`
+    : "";
+  const confidenceTag = `<span class="tag ${data.low_retrieval_confidence ? "warn" : ""}">
+    检索置信度 ${Number(data.retrieval_confidence || 0).toFixed(2)} · ${escapeHtml(data.retrieval_method || "bm25")}
+  </span>`;
+  const versionTag = `<span class="tag">${data.latest_only === false ? "含历史版本" : "仅最新版"}</span>`;
+  const patientTag = data.patient_id
+    ? `<span class="tag">患者 ${escapeHtml(data.patient_id)}</span>`
+    : "";
+  const patientBlock = data.patient_context
+    ? `<details class="trace-details" open>
+        <summary>患者背景（仅用于适用性判断，不是指南证据）</summary>
+        <div class="excerpt">${escapeHtml(data.patient_context)}</div>
+      </details>`
+    : "";
+
+  const citationHtml = renderCitationList(citations);
+
+  const chunkHtml = chunks.length
+    ? `<details class="trace-details">
+        <summary>检索片段（${chunks.length} 个，含分数）</summary>
+        <div class="chunk-list">${chunks.map((chunk, index) => `
+          <div class="chunk-card">
+            <h3>片段 ${index + 1} · ${guidelineLabel(chunk)}</h3>
+            <div class="meta">${escapeHtml(chunk.section || "")} · score ${Number(chunk.score || 0).toFixed(4)}</div>
+            <div class="excerpt">${escapeHtml(chunk.text)}</div>
+          </div>`).join("")}</div>
+      </details>`
+    : "";
+
+  container.innerHTML = `
+    <div class="result-head">
+      <div>
+        <span class="verdict ${data.insufficient_evidence ? "review" : "pass"}">${data.insufficient_evidence ? "证据不足" : "已检索"}</span>
+        <h2 class="result-title">指南回答</h2>
+        <div class="result-meta">${escapeHtml(data.query || "")}</div>
+      </div>
+    </div>
+    <div class="mode-strip">
+      ${mockTag}
+      ${patientTag}
+      ${rewritten}
+      <span class="tag">引用 ${citations.length} 条</span>
+      <span class="tag">检索 ${chunks.length} 个片段</span>
+      ${confidenceTag}
+      ${versionTag}
+      ${providerTag}
+    </div>
+    ${warning}
+    ${patientBlock}
+    <div class="md-body" style="margin-top:${warning ? "12px" : "0"}">${renderMarkdown(data.answer || "")}</div>
+    ${citationHtml}
+    ${chunkHtml}
+    ${renderTrace(data.trace)}
+  `;
+}
+
+async function askGuidelines() {
+  const query = $("#queryInput").value.trim();
+  if (!query) {
+    showToast("请输入指南问题");
+    return;
+  }
+  const button = $("#askBtn");
+  button.disabled = true;
+  button.textContent = "查询中…";
+  setLoading($("#ragResult"), "正在检索指南并生成带引用的回答…");
+  try {
+    const patientId = $("#ragPatientIdInput").value.trim() || null;
+    const data = await fetchJSON("/api/guidelines/query", {
+      method: "POST",
+      body: JSON.stringify({ query, top_k: 6, patient_id: patientId }),
+    });
+    applyMode(data.mode);
+    renderRAGResult(data);
+  } catch (error) {
+    renderError($("#ragResult"), error.message);
+    showToast(error.message);
+  } finally {
+    button.disabled = false;
+    button.textContent = "查询指南";
+  }
+}
+
+async function loadSampleQuestions() {
+  try {
+    const data = await fetchJSON("/api/samples/questions");
+    const container = $("#sampleQuestions");
+    container.innerHTML = (data.questions || []).map((question) =>
+      `<button class="chip" type="button">${escapeHtml(question)}</button>`
+    ).join("");
+    container.querySelectorAll(".chip").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        $("#queryInput").value = chip.textContent;
+        askGuidelines();
+      });
+    });
+  } catch (error) {
+    showToast(error.message);
+  }
+}
+
+function renderReviewQueue(items) {
+  const container = $("#reviewQueue");
+  const pending = (items || []).filter((item) => item.status === "pending").length;
+  const count = $("#reviewCount");
+  if (count) count.textContent = String(pending);
+  if (!items || !items.length) {
+    container.innerHTML = `<div class="empty-state">
+      <div class="empty-icon">✅</div>
+      <h2>队列为空</h2>
+      <p>没有待处理的人工复核条目。</p>
+    </div>`;
+    return;
+  }
+  container.innerHTML = items.map((item) => {
+    const statusLabel = {
+      pending: "待复核",
+      approved: "已批准",
+      rejected: "已驳回",
+    }[item.status] || item.status;
+    const highRisk = (item.high_risk_fields || []).map(
+      (field) => `<span class="tag warn">${escapeHtml(field)}</span>`
+    ).join("");
+    const diffs = (item.diffs || []).slice(0, 8).map((diff) => `
+      <div class="review-diff">
+        <span class="sev ${escapeHtml(diff.severity)}">${escapeHtml(diff.severity).toUpperCase()}</span>
+        <span class="field-path">${escapeHtml(diff.field)}</span>
+        <span class="tag">${escapeHtml(actionLabels[diff.suggested_action] || diff.suggested_action)}</span>
+        <span>${escapeHtml(diff.reason)}</span>
+      </div>`).join("");
+    const evidence = item.guideline_evidence || {};
+    const evidenceCitations = evidence.citations || [];
+    const evidenceHtml = evidenceCitations.length
+      ? `<details class="trace-details" open>
+          <summary>指南参考（${evidenceCitations.length} 条${evidence.low_confidence ? " · 低置信" : ""}）</summary>
+          ${evidence.query ? `<div class="muted">检索：${escapeHtml(evidence.query)}</div>` : ""}
+          ${renderCitationList(evidenceCitations)}
+        </details>`
+      : "";
+    const actions = item.status === "pending"
+      ? `<div class="toolbar" style="margin:8px 0 0">
+          <button class="btn primary small" data-review-id="${escapeHtml(item.item_id)}" data-decision="approved" type="button">批准并写入记忆</button>
+          <button class="btn ghost small" data-review-id="${escapeHtml(item.item_id)}" data-decision="rejected" type="button">驳回</button>
+        </div>`
+      : "";
+    return `<article class="review-item">
+      <div class="result-head">
+        <div>
+          <span class="verdict ${item.status === "approved" ? "pass" : item.status === "rejected" ? "fail" : "review"}">${statusLabel}</span>
+          <h3>${escapeHtml(item.reason)}</h3>
+          <div class="muted">${escapeHtml(item.created_at)} · scope=${escapeHtml(item.patient_scope || "无")} · case=${escapeHtml(item.case_id || "无")} · #${escapeHtml(item.item_id)}</div>
+        </div>
+      </div>
+      ${highRisk ? `<div class="mode-strip">${highRisk}</div>` : ""}
+      ${diffs ? `<div class="review-diffs">${diffs}</div>` : ""}
+      ${evidenceHtml}
+      <details class="trace-details">
+        <summary>查看病历草稿</summary>
+        <div class="md-body">${renderMarkdown(item.record_markdown || "")}</div>
+      </details>
+      ${actions}
+    </article>`;
+  }).join("");
+  container.querySelectorAll("[data-review-id]").forEach((button) => {
+    button.addEventListener("click", () => {
+      resolveReviewItem(button.dataset.reviewId, button.dataset.decision, button);
+    });
+  });
+}
+
+async function loadReviewQueue() {
+  try {
+    const data = await fetchJSON("/api/review/queue?limit=50");
+    renderReviewQueue(data.items || []);
+  } catch (error) {
+    const container = $("#reviewQueue");
+    if (container) renderError(container, error.message);
+    showToast(error.message);
+  }
+}
+
+async function resolveReviewItem(itemId, decision, button) {
+  if (!itemId) return;
+  button.disabled = true;
+  button.textContent = "处理中…";
+  try {
+    await fetchJSON(`/api/review/${encodeURIComponent(itemId)}/resolve`, {
+      method: "POST",
+      body: JSON.stringify({ decision }),
+    });
+    showToast(decision === "approved" ? "已批准并写入患者记忆" : "已驳回");
+    await loadReviewQueue();
+  } catch (error) {
+    showToast(error.message);
+    button.disabled = false;
+    button.textContent = decision === "approved" ? "批准并写入记忆" : "驳回";
+  }
+}
+
+function switchTab(name) {
+  document.querySelectorAll(".tab").forEach((item) => {
+    item.classList.toggle("active", item.dataset.tab === name);
+  });
+  document.querySelectorAll(".panel").forEach((item) => {
+    item.classList.toggle("active", item.id === `panel-${name}`);
+  });
+  if (name === "review") loadReviewQueue();
+}
+
+function initTabs() {
+  document.querySelectorAll(".tab").forEach((tab) => {
+    tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+  });
+}
+
+function init() {
+  initTabs();
+  $("#dialogueInput").addEventListener("input", updateCharCount);
+  $("#loadSampleBtn").addEventListener("click", loadSampleDialogue);
+  $("#generateBtn").addEventListener("click", generateEMR);
+  $("#askBtn").addEventListener("click", askGuidelines);
+  $("#refreshQueueBtn").addEventListener("click", loadReviewQueue);
+  $("#queryInput").addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      askGuidelines();
+    }
+  });
+  loadHealth();
+  loadSampleQuestions();
+  loadReviewQueue();
+}
+
+document.addEventListener("DOMContentLoaded", init);

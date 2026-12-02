@@ -1,0 +1,243 @@
+"""带条件分支的病历生成状态机。
+
+分层结构：
+- L0 CaseSupervisor：确定性阶段路由 + 风险否决；
+- L1 Coordinators：Intake / Extraction / Terminology / Verification / Resolution / Finalization；
+- L2 Tools：抽取、规则、ICD-10、药物相互作用、记忆、复核队列等原子能力。
+"""
+
+from __future__ import annotations
+
+import operator
+from functools import lru_cache
+from typing import Annotated, TypedDict
+from uuid import uuid4
+
+from langgraph.graph import END, START, StateGraph
+
+from ..agents.coordinators import (
+    ExtractionCoordinator,
+    FinalizationCoordinator,
+    IntakeCoordinator,
+    ResolutionCoordinator,
+    TerminologyCoordinator,
+    VerificationCoordinator,
+)
+from ..agents.deps import AgentDeps
+from ..agents.supervisor import CaseSupervisor
+from ..config import get_settings
+from ..extraction import extract_emr, extract_targeted, prepare_dialogue_for_extraction
+from ..llm import structured_call
+from ..memory import get_memory_store
+from ..rag.retriever import get_retriever
+from ..reextract import (
+    current_section_payload,
+    merge_section,
+    section_for_field,
+    select_context,
+)
+from ..review import get_review_queue
+from ..schemas.dialogue import Dialogue
+from ..schemas.emr import EMRExtraction
+from ..schemas.memory import PatientMemory
+from ..schemas.validation import ValidationReport
+from ..templates import render_emr
+from ..tools.drug_interactions import get_drug_interaction_tool
+from ..tools.icd10 import get_icd10_tool
+from ..validation.context import select_validation_dialogue
+from ..validation.engine import get_rule_validator
+
+
+class EMRState(TypedDict, total=False):
+    dialogue_raw: str
+    patient_id: str | None
+    case_id: str
+    dialogue: Dialogue
+    memory: PatientMemory | None
+    memory_context: str
+    extraction: EMRExtraction
+    term_mappings: list[dict]
+    drug_interaction_findings: list[dict]
+    validation: ValidationReport
+    record_markdown: str
+    reextract_round: int
+    reextract_failed: bool
+    reextract_fields: list[str]
+    reextract_context_info: list[dict]
+    branch: str
+    finalized: bool
+    human_review_required: bool
+    review_reason: str | None
+    review_item_id: str | None
+    memory_write: dict | None
+    prompt_version: str
+    model_label: str
+    tool_events: Annotated[list[dict], operator.add]
+    trace: Annotated[list[dict], operator.add]
+
+
+def _build_deps() -> AgentDeps:
+    """每次节点执行时构造依赖，保证 monkeypatch 接缝仍然生效。"""
+    return AgentDeps(
+        settings=get_settings(),
+        extract_emr=extract_emr,
+        extract_targeted=extract_targeted,
+        prepare_dialogue_for_extraction=prepare_dialogue_for_extraction,
+        get_rule_validator=get_rule_validator,
+        get_drug_interaction_tool=get_drug_interaction_tool,
+        get_icd10_tool=get_icd10_tool,
+        get_memory_store=get_memory_store,
+        get_review_queue=get_review_queue,
+        structured_call=structured_call,
+        render_emr=render_emr,
+        select_context=select_context,
+        merge_section=merge_section,
+        section_for_field=section_for_field,
+        current_section_payload=current_section_payload,
+        select_validation_dialogue=select_validation_dialogue,
+        get_retriever=get_retriever,
+    )
+
+
+def _preprocess_node(state: EMRState) -> dict:
+    coordinator = IntakeCoordinator(_build_deps())
+    return coordinator.preprocess(
+        state.get("dialogue_raw", ""),
+        state.get("patient_id"),
+        state.get("case_id"),
+    )
+
+
+def _memory_recall_node(state: EMRState) -> dict:
+    coordinator = IntakeCoordinator(_build_deps())
+    return coordinator.recall_memory(state.get("patient_id"))
+
+
+def _extract_node(state: EMRState) -> dict:
+    coordinator = ExtractionCoordinator(_build_deps())
+    return coordinator.run(state["dialogue"], state.get("memory_context", ""))
+
+
+def _normalize_terms_node(state: EMRState) -> dict:
+    coordinator = TerminologyCoordinator(_build_deps())
+    return coordinator.run(state["extraction"])
+
+
+def _build_draft_node(state: EMRState) -> dict:
+    coordinator = FinalizationCoordinator(_build_deps())
+    return coordinator.render(state["extraction"])
+
+
+def _validate_rules_node(state: EMRState) -> dict:
+    coordinator = VerificationCoordinator(_build_deps())
+    return coordinator.validate_rules(
+        state["dialogue"],
+        state["extraction"],
+        state["record_markdown"],
+        state.get("memory"),
+    )
+
+
+def _validate_llm_node(state: EMRState) -> dict:
+    coordinator = VerificationCoordinator(_build_deps())
+    return coordinator.validate_llm(state)
+
+
+def _route_after_validation(state: EMRState) -> str:
+    decision = CaseSupervisor(get_settings()).next_after_validation(
+        state["validation"],
+        state.get("reextract_round", 0),
+    )
+    return decision.stage
+
+
+def _targeted_reextract_node(state: EMRState) -> dict:
+    coordinator = ResolutionCoordinator(_build_deps())
+    return coordinator.run(state)
+
+
+def _route_after_reextract(state: EMRState) -> str:
+    decision = CaseSupervisor(get_settings()).next_after_reextract(
+        bool(state.get("reextract_failed"))
+    )
+    return decision.stage
+
+
+def _fill_template_node(state: EMRState) -> dict:
+    coordinator = FinalizationCoordinator(_build_deps())
+    return coordinator.render(state["extraction"], finalize=True)
+
+
+def _memory_writeback_node(state: EMRState) -> dict:
+    coordinator = FinalizationCoordinator(_build_deps())
+    return coordinator.writeback(
+        state.get("patient_id"),
+        state["extraction"],
+        state.get("case_id"),
+        bool(state.get("finalized")),
+    )
+
+
+def _human_review_node(state: EMRState) -> dict:
+    coordinator = FinalizationCoordinator(_build_deps())
+    return coordinator.human_review(state)
+
+
+@lru_cache(maxsize=1)
+def get_emr_graph():
+    builder = StateGraph(EMRState)
+    builder.add_node("preprocess", _preprocess_node)
+    builder.add_node("memory_recall", _memory_recall_node)
+    builder.add_node("extract", _extract_node)
+    builder.add_node("normalize_terms", _normalize_terms_node)
+    builder.add_node("build_draft", _build_draft_node)
+    builder.add_node("validate_rules", _validate_rules_node)
+    builder.add_node("validate_llm", _validate_llm_node)
+    builder.add_node("targeted_reextract", _targeted_reextract_node)
+    builder.add_node("fill_template", _fill_template_node)
+    builder.add_node("memory_writeback", _memory_writeback_node)
+    builder.add_node("human_review", _human_review_node)
+
+    builder.add_edge(START, "preprocess")
+    builder.add_edge("preprocess", "memory_recall")
+    builder.add_edge("memory_recall", "extract")
+    builder.add_edge("extract", "normalize_terms")
+    builder.add_edge("normalize_terms", "build_draft")
+    builder.add_edge("build_draft", "validate_rules")
+    builder.add_edge("validate_rules", "validate_llm")
+    builder.add_conditional_edges(
+        "validate_llm",
+        _route_after_validation,
+        {
+            "pass": "fill_template",
+            "re_extract": "targeted_reextract",
+            "human_review": "human_review",
+        },
+    )
+    builder.add_conditional_edges(
+        "targeted_reextract",
+        _route_after_reextract,
+        {
+            "retry": "normalize_terms",
+            "human_review": "human_review",
+        },
+    )
+    builder.add_edge("fill_template", "memory_writeback")
+    builder.add_edge("memory_writeback", END)
+    builder.add_edge("human_review", END)
+    return builder.compile()
+
+
+def run_emr_graph(
+    raw_text: str,
+    *,
+    patient_id: str | None = None,
+    case_id: str | None = None,
+) -> EMRState:
+    return get_emr_graph().invoke(
+        {
+            "dialogue_raw": raw_text,
+            "patient_id": patient_id,
+            "case_id": case_id or uuid4().hex,
+        }
+    )

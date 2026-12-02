@@ -1,0 +1,274 @@
+{
+  "patient": {
+    "name": null,
+    "sex": "男",
+    "age": "58岁",
+    "evidence": [
+      {
+        "quote": "我今年58岁，男的。",
+        "turn": 2
+      }
+    ]
+  },
+  "chief_complaint": {
+    "text": "胸闷、心悸1个月，活动后加重",
+    "duration": "1个月",
+    "evidence": [
+      {
+        "quote": "医生，我最近一个月老是胸闷、心慌，尤其是爬楼或者走快了以后，歇一会儿能好一点。",
+        "turn": 4
+      }
+    ]
+  },
+  "present_illness": {
+    "summary": "患者1个月前出现胸闷、心悸，多于爬楼、快走等活动后发作，呈压榨样，可放射至左肩，休息数分钟可缓解；无出汗、晕厥，无持续不缓解胸痛及黑便。",
+    "onset": "1个月前",
+    "symptoms": [
+      "胸闷",
+      "心悸"
+    ],
+    "aggravating_factors": [
+      "爬楼",
+      "快走"
+    ],
+    "relieving_factors": [
+      "休息"
+    ],
+    "associated_symptoms": [
+      "左肩酸"
+    ],
+    "treatment_history": null,
+    "evidence": [
+      {
+        "quote": "医生，我最近一个月老是胸闷、心慌，尤其是爬楼或者走快了以后，歇一会儿能好一点。",
+        "turn": 4
+      },
+      {
+        "quote": "有点像石头压着，有时候左肩也酸。没有出汗，也没有晕倒。",
+        "turn": 6
+      },
+      {
+        "quote": "没有，胸痛一般几分钟就好了。黑便没有。",
+        "turn": 18
+      }
+    ]
+  },
+  "past_history": {
+    "conditions": [
+      {
+        "name": "高血压",
+        "present": true,
+        "duration": "10余年",
+        "detail": "口服氨氯地平治疗",
+        "evidence": [
+          {
+            "quote": "高血压有十来年了，没有糖尿病，血糖以前查过正常。",
+            "turn": 8
+          },
+          {
+            "quote": "氨氯地平每天一次，5毫克；还在吃阿司匹林肠溶片100毫克，每天一次；阿托伐他汀20毫克，每晚一次。",
+            "turn": 16
+          }
+        ]
+      },
+      {
+        "name": "糖尿病",
+        "present": false,
+        "duration": null,
+        "detail": "血糖曾查正常",
+        "evidence": [
+          {
+            "quote": "高血压有十来年了，没有糖尿病，血糖以前查过正常。",
+            "turn": 8
+          }
+        ]
+      }
+    ],
+    "medications": [
+      {
+        "name": "氨氯地平",
+        "dose": "5mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "氨氯地平每天一次，5毫克；还在吃阿司匹林肠溶片100毫克，每天一次；阿托伐他汀20毫克，每晚一次。",
+            "turn": 16
+          }
+        ]
+      },
+      {
+        "name": "阿司匹林肠溶片",
+        "dose": "100mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "氨氯地平每天一次，5毫克；还在吃阿司匹林肠溶片100毫克，每天一次；阿托伐他汀20毫克，每晚一次。",
+            "turn": 16
+          }
+        ]
+      },
+      {
+        "name": "阿托伐他汀",
+        "dose": "20mg",
+        "frequency": "qn",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "氨氯地平每天一次，5毫克；还在吃阿司匹林肠溶片100毫克，每天一次；阿托伐他汀20毫克，每晚一次。",
+            "turn": 16
+          }
+        ]
+      }
+    ],
+    "surgeries": [],
+    "surgery_notes": "否认手术史",
+    "allergies": [],
+    "allergy_notes": "否认药物过敏",
+    "evidence": [
+      {
+        "quote": "高血压有十来年了，没有糖尿病，血糖以前查过正常。没有药物过敏，我自己也没有做过手术。",
+        "turn": 8
+      }
+    ]
+  },
+  "personal_history": {
+    "smoking": "吸烟20年，约半包/天",
+    "alcohol": "偶尔饮酒",
+    "other": null,
+    "evidence": [
+      {
+        "quote": "烟抽了二十年，一天半包；酒偶尔喝一点。",
+        "turn": 10
+      }
+    ]
+  },
+  "family_history": {
+    "items": [
+      {
+        "relation": "父亲",
+        "condition": "冠心病，支架植入",
+        "evidence": [
+          {
+            "quote": "我父亲得过冠心病，做过支架。",
+            "turn": 12
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "我父亲得过冠心病，做过支架。",
+        "turn": 12
+      }
+    ]
+  },
+  "physical_exam": {
+    "findings": [
+      {
+        "name": "血压",
+        "value": "156/94",
+        "unit": "mmHg",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压156/94 mmHg，心率80次/分。",
+            "turn": 19
+          }
+        ]
+      },
+      {
+        "name": "心率",
+        "value": "80",
+        "unit": "次/分",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压156/94 mmHg，心率80次/分。",
+            "turn": 19
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "我先给您量个血压。……血压156/94 mmHg，心率80次/分。",
+        "turn": 19
+      }
+    ]
+  },
+  "auxiliary_exams": {
+    "items": [
+      {
+        "name": "社区血压",
+        "date": "上个月",
+        "result": "158/92 mmHg",
+        "evidence": [
+          {
+            "quote": "上个月在社区测过血压，158/92 mmHg。还做了心电图，说是窦性心律，有点ST段压低。心脏彩超说左室舒张功能减低。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "心电图",
+        "date": "上个月",
+        "result": "窦性心律，ST段压低",
+        "evidence": [
+          {
+            "quote": "上个月在社区测过血压，158/92 mmHg。还做了心电图，说是窦性心律，有点ST段压低。心脏彩超说左室舒张功能减低。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "心脏彩超",
+        "date": "上个月",
+        "result": "左室舒张功能减低",
+        "evidence": [
+          {
+            "quote": "上个月在社区测过血压，158/92 mmHg。还做了心电图，说是窦性心律，有点ST段压低。心脏彩超说左室舒张功能减低。",
+            "turn": 14
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "上个月在社区测过血压，158/92 mmHg。还做了心电图，说是窦性心律，有点ST段压低。心脏彩超说左室舒张功能减低。",
+        "turn": 14
+      }
+    ]
+  },
+  "confidence": {
+    "patient.age": 0.98,
+    "patient.sex": 0.98,
+    "chief_complaint.text": 0.86,
+    "chief_complaint.duration": 0.92,
+    "present_illness.summary": 0.78,
+    "present_illness.onset": 0.92,
+    "present_illness.symptoms": 0.9,
+    "present_illness.aggravating_factors": 0.88,
+    "present_illness.relieving_factors": 0.8,
+    "past_history.conditions[0].name": 0.95,
+    "past_history.conditions[1].name": 0.92,
+    "past_history.medications[0].name": 0.95,
+    "past_history.medications[0].dose": 0.93,
+    "past_history.medications[1].name": 0.95,
+    "past_history.medications[1].dose": 0.93,
+    "past_history.medications[2].name": 0.95,
+    "past_history.medications[2].dose": 0.93,
+    "personal_history.smoking": 0.92,
+    "family_history.items[0].condition": 0.9,
+    "physical_exam.findings[0].value": 0.95,
+    "physical_exam.findings[1].value": 0.95,
+    "auxiliary_exams.items[0].result": 0.92,
+    "auxiliary_exams.items[1].result": 0.88,
+    "auxiliary_exams.items[2].result": 0.88
+  }
+}

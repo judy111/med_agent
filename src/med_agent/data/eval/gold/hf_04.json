@@ -1,0 +1,239 @@
+{
+  "patient": {
+    "name": null,
+    "sex": "女",
+    "age": "49岁",
+    "evidence": [
+      {
+        "quote": "我今年49岁，女的。",
+        "turn": 2
+      }
+    ]
+  },
+  "chief_complaint": {
+    "text": "活动后气短、下肢水肿1个月",
+    "duration": "1个月",
+    "evidence": [
+      {
+        "quote": "我最近1个月气短、下肢水肿，活动后加重，休息后能减轻。",
+        "turn": 4
+      }
+    ]
+  },
+  "present_illness": {
+    "summary": "患者1个月前出现活动后气短、下肢水肿，休息后可减轻；无胸痛、晕厥。",
+    "onset": "1个月",
+    "symptoms": [
+      "气短",
+      "水肿"
+    ],
+    "aggravating_factors": [
+      "活动"
+    ],
+    "relieving_factors": [
+      "休息"
+    ],
+    "associated_symptoms": [],
+    "treatment_history": null,
+    "evidence": [
+      {
+        "quote": "我最近1个月气短、下肢水肿，活动后加重，休息后能减轻。",
+        "turn": 4
+      },
+      {
+        "quote": "没有胸痛，也没有晕厥。",
+        "turn": 6
+      }
+    ]
+  },
+  "past_history": {
+    "conditions": [
+      {
+        "name": "心力衰竭",
+        "present": true,
+        "duration": "2年",
+        "detail": "规范心衰治疗",
+        "evidence": [
+          {
+            "quote": "心力衰竭有2年，没有高血压，没有糖尿病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "高血压",
+        "present": false,
+        "duration": null,
+        "detail": "否认高血压",
+        "evidence": [
+          {
+            "quote": "心力衰竭有2年，没有高血压，没有糖尿病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "糖尿病",
+        "present": false,
+        "duration": null,
+        "detail": "否认糖尿病",
+        "evidence": [
+          {
+            "quote": "心力衰竭有2年，没有高血压，没有糖尿病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      }
+    ],
+    "medications": [
+      {
+        "name": "沙库巴曲缬沙坦",
+        "dose": "50mg",
+        "frequency": "bid",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃沙库巴曲缬沙坦50mg，每天两次，口服；呋塞米20mg，每天一次，口服；螺内酯20mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "呋塞米",
+        "dose": "20mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃沙库巴曲缬沙坦50mg，每天两次，口服；呋塞米20mg，每天一次，口服；螺内酯20mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "螺内酯",
+        "dose": "20mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃沙库巴曲缬沙坦50mg，每天两次，口服；呋塞米20mg，每天一次，口服；螺内酯20mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      }
+    ],
+    "surgeries": [],
+    "surgery_notes": "否认手术史",
+    "allergies": [],
+    "allergy_notes": "否认药物过敏",
+    "evidence": [
+      {
+        "quote": "心力衰竭有2年，没有高血压，没有糖尿病。没有药物过敏，也没有做过手术。",
+        "turn": 8
+      }
+    ]
+  },
+  "personal_history": {
+    "smoking": "不吸烟",
+    "alcohol": "偶尔饮酒",
+    "other": null,
+    "evidence": [
+      {
+        "quote": "不吸烟；酒偶尔喝一点。我父亲有心衰。",
+        "turn": 10
+      }
+    ]
+  },
+  "family_history": {
+    "items": [
+      {
+        "relation": "父亲",
+        "condition": "心衰",
+        "evidence": [
+          {
+            "quote": "不吸烟；酒偶尔喝一点。我父亲有心衰。",
+            "turn": 10
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "不吸烟；酒偶尔喝一点。我父亲有心衰。",
+        "turn": 10
+      }
+    ]
+  },
+  "physical_exam": {
+    "findings": [
+      {
+        "name": "血压",
+        "value": "136/84",
+        "unit": "mmHg",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压136/84 mmHg，心率68次/分。",
+            "turn": 15
+          }
+        ]
+      },
+      {
+        "name": "心率",
+        "value": "68",
+        "unit": "次/分",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压136/84 mmHg，心率68次/分。",
+            "turn": 15
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "我先给您量个血压。……血压136/84 mmHg，心率68次/分。",
+        "turn": 15
+      }
+    ]
+  },
+  "auxiliary_exams": {
+    "items": [
+      {
+        "name": "心脏彩超",
+        "date": "上个月",
+        "result": "左室射血分数减低",
+        "evidence": [
+          {
+            "quote": "上个月做过心脏彩超，提示左室射血分数减低；心电图提示窦性心律。",
+            "turn": 12
+          }
+        ]
+      },
+      {
+        "name": "心电图",
+        "date": "上个月",
+        "result": "窦性心律",
+        "evidence": [
+          {
+            "quote": "上个月做过心脏彩超，提示左室射血分数减低；心电图提示窦性心律。",
+            "turn": 12
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "上个月做过心脏彩超，提示左室射血分数减低；心电图提示窦性心律。",
+        "turn": 12
+      }
+    ]
+  },
+  "confidence": {}
+}

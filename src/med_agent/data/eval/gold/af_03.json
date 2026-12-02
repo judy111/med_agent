@@ -1,0 +1,228 @@
+{
+  "patient": {
+    "name": null,
+    "sex": "男",
+    "age": "71岁",
+    "evidence": [
+      {
+        "quote": "我今年71岁，男的。",
+        "turn": 2
+      }
+    ]
+  },
+  "chief_complaint": {
+    "text": "阵发心悸、心慌2周",
+    "duration": "2周",
+    "evidence": [
+      {
+        "quote": "我最近2周总是心慌、心悸，活动以后更明显，休息后稍微好一点。",
+        "turn": 4
+      }
+    ]
+  },
+  "present_illness": {
+    "summary": "患者2周前出现阵发心悸、心慌，活动后加重，休息后可稍缓解；无晕厥、胸痛。",
+    "onset": "2周",
+    "symptoms": [
+      "心悸",
+      "心慌"
+    ],
+    "aggravating_factors": [
+      "活动"
+    ],
+    "relieving_factors": [
+      "休息"
+    ],
+    "associated_symptoms": [],
+    "treatment_history": null,
+    "evidence": [
+      {
+        "quote": "我最近2周总是心慌、心悸，活动以后更明显，休息后稍微好一点。",
+        "turn": 4
+      },
+      {
+        "quote": "没有晕厥，也没有胸痛。",
+        "turn": 6
+      }
+    ]
+  },
+  "past_history": {
+    "conditions": [
+      {
+        "name": "心房颤动",
+        "present": true,
+        "duration": "3年",
+        "detail": "抗凝治疗",
+        "evidence": [
+          {
+            "quote": "心房颤动有3年，没有高血压，没有糖尿病。对青霉素过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "高血压",
+        "present": false,
+        "duration": null,
+        "detail": "否认高血压",
+        "evidence": [
+          {
+            "quote": "心房颤动有3年，没有高血压，没有糖尿病。对青霉素过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "糖尿病",
+        "present": false,
+        "duration": null,
+        "detail": "否认糖尿病",
+        "evidence": [
+          {
+            "quote": "心房颤动有3年，没有高血压，没有糖尿病。对青霉素过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      }
+    ],
+    "medications": [
+      {
+        "name": "利伐沙班",
+        "dose": "20mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃利伐沙班20mg，每天一次，口服；美托洛尔47.5mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "美托洛尔",
+        "dose": "47.5mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃利伐沙班20mg，每天一次，口服；美托洛尔47.5mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      }
+    ],
+    "surgeries": [],
+    "surgery_notes": "否认手术史",
+    "allergies": [
+      "青霉素"
+    ],
+    "allergy_notes": "青霉素过敏",
+    "evidence": [
+      {
+        "quote": "心房颤动有3年，没有高血压，没有糖尿病。对青霉素过敏，也没有做过手术。",
+        "turn": 8
+      }
+    ]
+  },
+  "personal_history": {
+    "smoking": "吸烟30年，每天1包",
+    "alcohol": "偶尔饮酒",
+    "other": null,
+    "evidence": [
+      {
+        "quote": "吸烟30年，每天1包；酒偶尔喝一点。我母亲有房颤。",
+        "turn": 10
+      }
+    ]
+  },
+  "family_history": {
+    "items": [
+      {
+        "relation": "母亲",
+        "condition": "房颤",
+        "evidence": [
+          {
+            "quote": "吸烟30年，每天1包；酒偶尔喝一点。我母亲有房颤。",
+            "turn": 10
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "吸烟30年，每天1包；酒偶尔喝一点。我母亲有房颤。",
+        "turn": 10
+      }
+    ]
+  },
+  "physical_exam": {
+    "findings": [
+      {
+        "name": "血压",
+        "value": "162/96",
+        "unit": "mmHg",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压162/96 mmHg，心率84次/分。",
+            "turn": 15
+          }
+        ]
+      },
+      {
+        "name": "心率",
+        "value": "84",
+        "unit": "次/分",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压162/96 mmHg，心率84次/分。",
+            "turn": 15
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "我先给您量个血压。……血压162/96 mmHg，心率84次/分。",
+        "turn": 15
+      }
+    ]
+  },
+  "auxiliary_exams": {
+    "items": [
+      {
+        "name": "心电图",
+        "date": "上个月",
+        "result": "心房颤动",
+        "evidence": [
+          {
+            "quote": "上个月做过心电图，提示心房颤动；心脏彩超提示左房增大。",
+            "turn": 12
+          }
+        ]
+      },
+      {
+        "name": "心脏彩超",
+        "date": "上个月",
+        "result": "左房增大",
+        "evidence": [
+          {
+            "quote": "上个月做过心电图，提示心房颤动；心脏彩超提示左房增大。",
+            "turn": 12
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "上个月做过心电图，提示心房颤动；心脏彩超提示左房增大。",
+        "turn": 12
+      }
+    ]
+  },
+  "confidence": {}
+}

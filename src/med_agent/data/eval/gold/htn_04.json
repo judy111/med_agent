@@ -1,0 +1,227 @@
+{
+  "patient": {
+    "name": null,
+    "sex": "女",
+    "age": "49岁",
+    "evidence": [
+      {
+        "quote": "我今年49岁，女的。",
+        "turn": 2
+      }
+    ]
+  },
+  "chief_complaint": {
+    "text": "头晕、头胀6个月，劳累后加重",
+    "duration": "6个月",
+    "evidence": [
+      {
+        "quote": "我最近6个月经常头晕、头胀，劳累或者情绪激动的时候更明显，休息一会儿能好一点。",
+        "turn": 4
+      }
+    ]
+  },
+  "present_illness": {
+    "summary": "患者6个月前出现头晕、头胀，多于劳累或情绪激动时加重，休息后可缓解；无出汗、晕厥。",
+    "onset": "6个月",
+    "symptoms": [
+      "头晕",
+      "头胀"
+    ],
+    "aggravating_factors": [
+      "劳累",
+      "情绪激动"
+    ],
+    "relieving_factors": [
+      "休息"
+    ],
+    "associated_symptoms": [],
+    "treatment_history": null,
+    "evidence": [
+      {
+        "quote": "我最近6个月经常头晕、头胀，劳累或者情绪激动的时候更明显，休息一会儿能好一点。",
+        "turn": 4
+      },
+      {
+        "quote": "没有出汗，也没有晕厥。",
+        "turn": 6
+      }
+    ]
+  },
+  "past_history": {
+    "conditions": [
+      {
+        "name": "高血压",
+        "present": true,
+        "duration": "10年",
+        "detail": "口服降压药治疗",
+        "evidence": [
+          {
+            "quote": "高血压有10年，没有糖尿病，没有冠心病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "糖尿病",
+        "present": false,
+        "duration": null,
+        "detail": "否认糖尿病",
+        "evidence": [
+          {
+            "quote": "高血压有10年，没有糖尿病，没有冠心病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "冠心病",
+        "present": false,
+        "duration": null,
+        "detail": "否认冠心病",
+        "evidence": [
+          {
+            "quote": "高血压有10年，没有糖尿病，没有冠心病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      }
+    ],
+    "medications": [
+      {
+        "name": "氨氯地平",
+        "dose": "5mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃氨氯地平5mg，每天一次，口服；缬沙坦80mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "缬沙坦",
+        "dose": "80mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃氨氯地平5mg，每天一次，口服；缬沙坦80mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      }
+    ],
+    "surgeries": [],
+    "surgery_notes": "否认手术史",
+    "allergies": [],
+    "allergy_notes": "否认药物过敏",
+    "evidence": [
+      {
+        "quote": "高血压有10年，没有糖尿病，没有冠心病。没有药物过敏，也没有做过手术。",
+        "turn": 8
+      }
+    ]
+  },
+  "personal_history": {
+    "smoking": "不吸烟",
+    "alcohol": "偶尔饮酒",
+    "other": null,
+    "evidence": [
+      {
+        "quote": "不吸烟；酒偶尔喝一点。我父亲有高血压。",
+        "turn": 10
+      }
+    ]
+  },
+  "family_history": {
+    "items": [
+      {
+        "relation": "父亲",
+        "condition": "高血压",
+        "evidence": [
+          {
+            "quote": "不吸烟；酒偶尔喝一点。我父亲有高血压。",
+            "turn": 10
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "不吸烟；酒偶尔喝一点。我父亲有高血压。",
+        "turn": 10
+      }
+    ]
+  },
+  "physical_exam": {
+    "findings": [
+      {
+        "name": "血压",
+        "value": "136/84",
+        "unit": "mmHg",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压136/84 mmHg，心率68次/分。",
+            "turn": 15
+          }
+        ]
+      },
+      {
+        "name": "心率",
+        "value": "68",
+        "unit": "次/分",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压136/84 mmHg，心率68次/分。",
+            "turn": 15
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "我先给您量个血压。……血压136/84 mmHg，心率68次/分。",
+        "turn": 15
+      }
+    ]
+  },
+  "auxiliary_exams": {
+    "items": [
+      {
+        "name": "心电图",
+        "date": "上个月",
+        "result": "窦性心律",
+        "evidence": [
+          {
+            "quote": "上个月做过心电图，提示窦性心律；心脏彩超提示左室舒张功能减低。",
+            "turn": 12
+          }
+        ]
+      },
+      {
+        "name": "心脏彩超",
+        "date": "上个月",
+        "result": "左室舒张功能减低",
+        "evidence": [
+          {
+            "quote": "上个月做过心电图，提示窦性心律；心脏彩超提示左室舒张功能减低。",
+            "turn": 12
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "上个月做过心电图，提示窦性心律；心脏彩超提示左室舒张功能减低。",
+        "turn": 12
+      }
+    ]
+  },
+  "confidence": {}
+}

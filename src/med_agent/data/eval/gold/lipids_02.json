@@ -1,0 +1,210 @@
+{
+  "patient": {
+    "name": null,
+    "sex": "女",
+    "age": "63岁",
+    "evidence": [
+      {
+        "quote": "我今年63岁，女的。",
+        "turn": 2
+      }
+    ]
+  },
+  "chief_complaint": {
+    "text": "血脂升高1年，偶尔头晕",
+    "duration": "1年",
+    "evidence": [
+      {
+        "quote": "我体检发现血脂升高1年，偶尔头晕，没有明显胸闷胸痛。",
+        "turn": 4
+      }
+    ]
+  },
+  "present_illness": {
+    "summary": "患者1年前体检发现血脂升高，偶有头晕，无明显胸闷、胸痛。",
+    "onset": "1年",
+    "symptoms": [
+      "头晕"
+    ],
+    "aggravating_factors": [],
+    "relieving_factors": [],
+    "associated_symptoms": [],
+    "treatment_history": null,
+    "evidence": [
+      {
+        "quote": "我体检发现血脂升高1年，偶尔头晕，没有明显胸闷胸痛。",
+        "turn": 4
+      },
+      {
+        "quote": "没有胸痛，也没有晕厥。",
+        "turn": 6
+      }
+    ]
+  },
+  "past_history": {
+    "conditions": [
+      {
+        "name": "高脂血症",
+        "present": true,
+        "duration": "1年",
+        "detail": "他汀治疗",
+        "evidence": [
+          {
+            "quote": "高脂血症有1年，没有高血压，没有糖尿病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "高血压",
+        "present": false,
+        "duration": null,
+        "detail": "否认高血压",
+        "evidence": [
+          {
+            "quote": "高脂血症有1年，没有高血压，没有糖尿病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      },
+      {
+        "name": "糖尿病",
+        "present": false,
+        "duration": null,
+        "detail": "否认糖尿病",
+        "evidence": [
+          {
+            "quote": "高脂血症有1年，没有高血压，没有糖尿病。没有药物过敏，也没有做过手术。",
+            "turn": 8
+          }
+        ]
+      }
+    ],
+    "medications": [
+      {
+        "name": "阿托伐他汀",
+        "dose": "20mg",
+        "frequency": "qn",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃阿托伐他汀20mg，每晚一次，口服；依折麦布10mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      },
+      {
+        "name": "依折麦布",
+        "dose": "10mg",
+        "frequency": "qd",
+        "route": "口服",
+        "duration": null,
+        "evidence": [
+          {
+            "quote": "我在吃阿托伐他汀20mg，每晚一次，口服；依折麦布10mg，每天一次，口服。",
+            "turn": 14
+          }
+        ]
+      }
+    ],
+    "surgeries": [],
+    "surgery_notes": "否认手术史",
+    "allergies": [],
+    "allergy_notes": "否认药物过敏",
+    "evidence": [
+      {
+        "quote": "高脂血症有1年，没有高血压，没有糖尿病。没有药物过敏，也没有做过手术。",
+        "turn": 8
+      }
+    ]
+  },
+  "personal_history": {
+    "smoking": "不吸烟",
+    "alcohol": "偶尔饮酒",
+    "other": null,
+    "evidence": [
+      {
+        "quote": "不吸烟；酒偶尔喝一点。我父亲有高血脂。",
+        "turn": 10
+      }
+    ]
+  },
+  "family_history": {
+    "items": [
+      {
+        "relation": "父亲",
+        "condition": "高血脂",
+        "evidence": [
+          {
+            "quote": "不吸烟；酒偶尔喝一点。我父亲有高血脂。",
+            "turn": 10
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "不吸烟；酒偶尔喝一点。我父亲有高血脂。",
+        "turn": 10
+      }
+    ]
+  },
+  "physical_exam": {
+    "findings": [
+      {
+        "name": "血压",
+        "value": "148/88",
+        "unit": "mmHg",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压148/88 mmHg，心率76次/分。",
+            "turn": 15
+          }
+        ]
+      },
+      {
+        "name": "心率",
+        "value": "76",
+        "unit": "次/分",
+        "evidence": [
+          {
+            "quote": "我先给您量个血压。……血压148/88 mmHg，心率76次/分。",
+            "turn": 15
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "我先给您量个血压。……血压148/88 mmHg，心率76次/分。",
+        "turn": 15
+      }
+    ]
+  },
+  "auxiliary_exams": {
+    "items": [
+      {
+        "name": "血脂",
+        "date": "上个月",
+        "result": "LDL-C 3.8 mmol/L",
+        "evidence": [
+          {
+            "quote": "上个月化验血脂，LDL-C 3.8 mmol/L。",
+            "turn": 12
+          }
+        ]
+      }
+    ],
+    "notes": null,
+    "evidence": [
+      {
+        "quote": "上个月化验血脂，LDL-C 3.8 mmol/L。",
+        "turn": 12
+      }
+    ]
+  },
+  "confidence": {}
+}

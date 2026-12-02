@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>心内科 AI 病历助手</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-mark">心</div>
+        <div>
+          <h1>心内科 AI 病历助手</h1>
+          <p>EMR 草稿 · 幻觉校验 · 指南循证 · 医生终审</p>
+        </div>
+      </div>
+      <div class="mode-wrap">
+        <span id="modeBadge" class="mode-badge">连接中…</span>
+        <span id="modeNote" class="mode-note"></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="page">
+    <div class="warning-banner">
+      <strong>临床安全提示：</strong>本工具生成的是 AI 辅助草稿，所有内容必须由接诊医生审核、修改并签名后方可使用；不构成诊断、处方或替代临床判断。
+    </div>
+
+    <nav class="tabs" aria-label="功能切换">
+      <button class="tab active" data-tab="emr">病历生成</button>
+      <button class="tab" data-tab="rag">指南问答</button>
+      <button class="tab" data-tab="review">复核队列 <span id="reviewCount" class="tab-count">0</span></button>
+    </nav>
+
+    <section id="panel-emr" class="panel active">
+      <div class="workspace">
+        <article class="card input-card">
+          <div class="card-head">
+            <div>
+              <h2>医患对话</h2>
+              <p class="hint">建议每行以“医生：/患者：”开头，便于角色分离。</p>
+            </div>
+            <button id="loadSampleBtn" class="btn ghost" type="button">载入示例</button>
+          </div>
+          <label class="field-label" for="patientIdInput">
+            患者 ID（记忆 scope，可选）
+          </label>
+          <input id="patientIdInput" class="text-input" type="text" maxlength="64"
+                 placeholder="如 P-DEMO-001；同一 ID 会召回历史过敏/诊断约束">
+          <textarea id="dialogueInput" spellcheck="false" placeholder="医生：您好，今天主要是哪里不舒服？&#10;患者：最近一个月老是胸闷、心慌……"></textarea>
+          <div class="input-foot">
+            <span id="charCount" class="muted">0 字</span>
+            <button id="generateBtn" class="btn primary" type="button">生成病历</button>
+          </div>
+          <div class="flow-hint">
+            <span>抽取</span><i></i><span>填模板</span><i></i><span>规则校验</span><i></i><span>LLM 校验</span>
+          </div>
+        </article>
+
+        <article id="emrResult" class="card result-card">
+          <div class="empty-state">
+            <div class="empty-icon">📋</div>
+            <h2>还没有生成病历</h2>
+            <p>在左侧粘贴医患对话，点击“生成病历”。系统会输出病历草稿、抽取 JSON 和逐条校验报告。</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="panel-rag" class="panel">
+      <div class="workspace rag-workspace">
+        <article class="card input-card">
+          <div class="card-head">
+            <div>
+              <h2>指南查询</h2>
+              <p class="hint">仅基于已入库指南回答问题，并标注出处。</p>
+            </div>
+          </div>
+          <label class="field-label" for="ragPatientIdInput">
+            患者 ID（可选，用于结合历史诊断 / 过敏 / 用药）
+          </label>
+          <input id="ragPatientIdInput" class="text-input" type="text" maxlength="64"
+                 placeholder="如 P-DEMO-001；留空则按一般人群回答">
+          <textarea id="queryInput" class="query-input" placeholder="例如：一般高血压患者的降压目标是多少？"></textarea>
+          <div id="sampleQuestions" class="chips"></div>
+          <div class="input-foot">
+            <span class="muted">指南库样例：高血压 / 血脂 / 稳定性冠心病</span>
+            <button id="askBtn" class="btn primary" type="button">查询指南</button>
+          </div>
+        </article>
+
+        <article id="ragResult" class="card result-card">
+          <div class="empty-state">
+            <div class="empty-icon">📚</div>
+            <h2>向指南库提问</h2>
+            <p>回答会附带推荐等级、原文摘录和指南出处；证据不足时会明确拒答。</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <section id="panel-review" class="panel">
+      <article class="card review-card">
+        <div class="card-head">
+          <div>
+            <h2>人工复核队列</h2>
+            <p class="hint">高风险字段（药物、过敏、手术史）未通过校验，或定向重抽失败时进入队列。批准后才会写入患者记忆。</p>
+          </div>
+          <button id="refreshQueueBtn" class="btn ghost" type="button">刷新</button>
+        </div>
+        <div id="reviewQueue" class="review-queue">
+          <div class="empty-state">
+            <div class="empty-icon">🧭</div>
+            <h2>队列为空</h2>
+            <p>没有待处理的人工复核条目。</p>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <div id="toast" class="toast" role="alert" hidden></div>
+  </main>
+
+  <footer class="footer">
+    <span>LangGraph · DeepSeek 开发 / 医院内网模型生产 · 演示使用合成数据</span>
+    <span>演示语料为公开指南摘录，非完整指南，不可用于临床决策。</span>
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

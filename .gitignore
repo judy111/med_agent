@@ -5,6 +5,27 @@ build/
 dist/
 wheels/
 *.egg-info
+.pytest_cache/
+.ruff_cache/
 
 # Virtual environments
 .venv
+
+# Local configuration and secrets
+.env
+.env.local
+
+# Raw guideline PDFs and generated documents (may contain PHI / copyright)
+data/guidelines/raw/
+data/exports/
+*.pdf
+*.docx
+!src/med_agent/templates/*.docx
+
+# Patient-scoped memory and human review queue (runtime PHI; never commit)
+src/med_agent/data/memory/
+src/med_agent/data/review_queue/
+
+# OS
+.DS_Store
+Thumbs.db

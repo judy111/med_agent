@@ -1,0 +1,194 @@
+# 心血管内科常用药物词典（演示用，不构成处方依据）。
+# generic 为规范名；aliases 包含常见商品名、英文名和缩写。
+# 匹配时会自动把 generic 加入别名列表。
+drugs:
+  - generic: 阿司匹林
+    category: 抗血小板
+    aliases: [拜阿司匹灵, 拜阿司匹林, 乙酰水杨酸, aspirin, asa]
+  - generic: 氯吡格雷
+    category: 抗血小板
+    aliases: [波立维, clopidogrel]
+  - generic: 替格瑞洛
+    category: 抗血小板
+    aliases: [倍林达, ticagrelor]
+  - generic: 普拉格雷
+    category: 抗血小板
+    aliases: [prasugrel]
+  - generic: 西洛他唑
+    category: 抗血小板
+    aliases: [培达, cilostazol]
+  - generic: 阿托伐他汀
+    category: 调脂
+    aliases: [立普妥, atorvastatin]
+  - generic: 瑞舒伐他汀
+    category: 调脂
+    aliases: [可定, rosuvastatin]
+  - generic: 辛伐他汀
+    category: 调脂
+    aliases: [舒降之, simvastatin]
+  - generic: 普伐他汀
+    category: 调脂
+    aliases: [普拉固, pravastatin]
+  - generic: 氟伐他汀
+    category: 调脂
+    aliases: [来适可, fluvastatin]
+  - generic: 匹伐他汀
+    category: 调脂
+    aliases: [力清之, pitavastatin]
+  - generic: 依折麦布
+    category: 调脂
+    aliases: [益适纯, ezetimibe]
+  - generic: 依洛尤单抗
+    category: 调脂
+    aliases: [瑞百安, evolocumab]
+  - generic: 阿利西尤单抗
+    category: 调脂
+    aliases: [波立达, alirocumab]
+  - generic: 氨氯地平
+    category: 降压
+    aliases: [络活喜, amlodipine]
+  - generic: 左旋氨氯地平
+    category: 降压
+    aliases: [施慧达, levamlodipine]
+  - generic: 硝苯地平
+    category: 降压
+    aliases: [拜新同, nifedipine]
+  - generic: 非洛地平
+    category: 降压
+    aliases: [波依定, felodipine]
+  - generic: 尼群地平
+    category: 降压
+    aliases: [nitrendipine]
+  - generic: 缬沙坦
+    category: 降压
+    aliases: [代文, valsartan]
+  - generic: 氯沙坦
+    category: 降压
+    aliases: [科素亚, losartan]
+  - generic: 厄贝沙坦
+    category: 降压
+    aliases: [安博维, irbesartan]
+  - generic: 替米沙坦
+    category: 降压
+    aliases: [美卡素, telmisartan]
+  - generic: 奥美沙坦
+    category: 降压
+    aliases: [傲坦, olmesartan]
+  - generic: 培哚普利
+    category: 降压
+    aliases: [雅施达, perindopril]
+  - generic: 依那普利
+    category: 降压
+    aliases: [依苏, enalapril]
+  - generic: 贝那普利
+    category: 降压
+    aliases: [洛汀新, benazepril]
+  - generic: 雷米普利
+    category: 降压
+    aliases: [瑞泰, ramipril]
+  - generic: 福辛普利
+    category: 降压
+    aliases: [蒙诺, fosinopril]
+  - generic: 美托洛尔
+    category: 降压/控制心率
+    aliases: [倍他乐克, metoprolol]
+  - generic: 比索洛尔
+    category: 降压/控制心率
+    aliases: [康忻, bisoprolol]
+  - generic: 卡维地洛
+    category: 降压/心衰
+    aliases: [达利全, carvedilol]
+  - generic: 阿替洛尔
+    category: 控制心率
+    aliases: [atenolol]
+  - generic: 呋塞米
+    category: 利尿
+    aliases: [速尿, furosemide]
+  - generic: 氢氯噻嗪
+    category: 利尿
+    aliases: [双氢克尿噻, hydrochlorothiazide]
+  - generic: 吲达帕胺
+    category: 利尿/降压
+    aliases: [寿比山, indapamide]
+  - generic: 螺内酯
+    category: 利尿/心衰
+    aliases: [安体舒通, spironolactone]
+  - generic: 托拉塞米
+    category: 利尿
+    aliases: [特苏尼, torasemide]
+  - generic: 沙库巴曲缬沙坦
+    category: 心衰
+    aliases: [诺欣妥, 沙库巴曲, sacubitril, entresto]
+  - generic: 地高辛
+    category: 强心
+    aliases: [digoxin]
+  - generic: 华法林
+    category: 抗凝
+    aliases: [warfarin]
+  - generic: 利伐沙班
+    category: 抗凝
+    aliases: [拜瑞妥, rivaroxaban]
+  - generic: 达比加群
+    category: 抗凝
+    aliases: [泰毕全, dabigatran]
+  - generic: 阿哌沙班
+    category: 抗凝
+    aliases: [艾乐妥, apixaban]
+  - generic: 依诺肝素
+    category: 抗凝
+    aliases: [克赛, enoxaparin]
+  - generic: 肝素
+    category: 抗凝
+    aliases: [heparin]
+  - generic: 硝酸甘油
+    category: 抗心绞痛
+    aliases: [nitroglycerin, ntG]
+  - generic: 单硝酸异山梨酯
+    category: 抗心绞痛
+    aliases: [欣康, 依姆多, isosorbide mononitrate]
+  - generic: 曲美他嗪
+    category: 抗心绞痛
+    aliases: [万爽力, trimetazidine]
+  - generic: 尼可地尔
+    category: 抗心绞痛
+    aliases: [喜格迈, nicorandil]
+  - generic: 伊伐布雷定
+    category: 控制心率
+    aliases: [可兰特, ivabradine]
+  - generic: 胺碘酮
+    category: 抗心律失常
+    aliases: [可达龙, amiodarone]
+  - generic: 普罗帕酮
+    category: 抗心律失常
+    aliases: [心律平, propafenone]
+  - generic: 美西律
+    category: 抗心律失常
+    aliases: [慢心律, mexiletine]
+  - generic: 维拉帕米
+    category: 抗心律失常/降压
+    aliases: [异搏定, verapamil]
+  - generic: 地尔硫卓
+    category: 抗心律失常/降压
+    aliases: [合心爽, 恬尔心, diltiazem]
+  - generic: 多巴胺
+    category: 升压
+    aliases: [dopamine]
+  - generic: 多巴酚丁胺
+    category: 强心
+    aliases: [dobutamine]
+  - generic: 去甲肾上腺素
+    category: 升压
+    aliases: [norepinephrine, noradrenaline]
+  - generic: 肾上腺素
+    category: 急救
+    aliases: [epinephrine, adrenaline]
+  # 与心血管药物有重要相互作用的常见合并用药
+  - generic: 奥美拉唑
+    category: 质子泵抑制剂
+    aliases: [洛赛克, omeprazole]
+  - generic: 泮托拉唑
+    category: 质子泵抑制剂
+    aliases: [潘妥洛克, pantoprazole]
+  - generic: 西地那非
+    category: PDE5抑制剂
+    aliases: [万艾可, sildenafil]

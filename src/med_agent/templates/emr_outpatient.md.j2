@@ -1,0 +1,156 @@
+# 心血管内科门诊病历（AI 辅助草稿）
+
+> 本病历根据医患对话自动生成，须经接诊医生审核、修改并签名后方可使用。
+> 生成时间：{{ generated_at }}
+
+## 患者信息
+
+- 姓名：{{ e.patient.name or "【待补充】" }}
+- 性别：{{ e.patient.sex if e.patient.sex and e.patient.sex != "未知" else "【待补充】" }}
+- 年龄：{{ e.patient.age or "【待补充】" }}
+
+## 主诉
+
+{{ e.chief_complaint.text or "【待补充】" }}
+
+## 现病史
+
+{% if e.present_illness.summary %}
+{{ e.present_illness.summary }}
+{% else %}
+【待补充】
+{% endif %}
+
+{% if e.present_illness.onset %}
+- 起病情况：{{ e.present_illness.onset }}
+{% endif %}
+{% if e.present_illness.symptoms %}
+- 主要症状：{{ e.present_illness.symptoms | join("、") }}
+{% endif %}
+{% if e.present_illness.aggravating_factors %}
+- 加重/诱发因素：{{ e.present_illness.aggravating_factors | join("、") }}
+{% endif %}
+{% if e.present_illness.relieving_factors %}
+- 缓解因素：{{ e.present_illness.relieving_factors | join("、") }}
+{% endif %}
+{% if e.present_illness.associated_symptoms %}
+- 伴随症状：{{ e.present_illness.associated_symptoms | join("、") }}
+{% endif %}
+{% if e.present_illness.treatment_history %}
+- 诊治经过：{{ e.present_illness.treatment_history }}
+{% endif %}
+
+## 既往史
+
+### 疾病史
+
+{% if e.past_history.conditions %}
+{% for c in e.past_history.conditions %}
+- {{ "否认" if not c.present else "" }}{{ c.name }}{{ "，病程" ~ c.duration if c.duration else "" }}{{ "，" ~ c.detail if c.detail else "" }}
+{% endfor %}
+{% else %}
+【待补充】
+{% endif %}
+
+### 手术史
+
+{% if e.past_history.surgeries %}
+{% for item in e.past_history.surgeries %}
+- {{ item }}
+{% endfor %}
+{% elif e.past_history.surgery_notes %}
+{{ e.past_history.surgery_notes }}
+{% else %}
+【待补充】
+{% endif %}
+
+### 过敏史
+
+{% if e.past_history.allergies %}
+{% for item in e.past_history.allergies %}
+- {{ item }}
+{% endfor %}
+{% elif e.past_history.allergy_notes %}
+{{ e.past_history.allergy_notes }}
+{% else %}
+【待补充】
+{% endif %}
+
+### 用药史
+
+{% if e.past_history.medications %}
+| 药物 | 剂量 | 频次 | 途径 | 疗程 |
+| --- | --- | --- | --- | --- |
+{% for m in e.past_history.medications %}
+| {{ m.name }} | {{ m.dose or "—" }} | {{ m.frequency or "—" }} | {{ m.route or "—" }} | {{ m.duration or "—" }} |
+{% endfor %}
+{% else %}
+【待补充】
+{% endif %}
+
+## 个人史
+
+{% if e.personal_history.smoking %}
+- 吸烟史：{{ e.personal_history.smoking }}
+{% endif %}
+{% if e.personal_history.alcohol %}
+- 饮酒史：{{ e.personal_history.alcohol }}
+{% endif %}
+{% if e.personal_history.other %}
+- 其他：{{ e.personal_history.other }}
+{% endif %}
+{% if not (e.personal_history.smoking or e.personal_history.alcohol or e.personal_history.other) %}
+【待补充】
+{% endif %}
+
+## 家族史
+
+{% if e.family_history.items %}
+{% for item in e.family_history.items %}
+- {{ item.relation }}：{{ item.condition }}
+{% endfor %}
+{% elif e.family_history.notes %}
+{{ e.family_history.notes }}
+{% else %}
+【待补充】
+{% endif %}
+
+## 体格检查
+
+{% if e.physical_exam.findings %}
+{% for f in e.physical_exam.findings %}
+- {{ f.name }}：{{ f.value }}{{ " " ~ f.unit if f.unit else "" }}
+{% endfor %}
+{% elif e.physical_exam.notes %}
+{{ e.physical_exam.notes }}
+{% else %}
+【待补充】
+{% endif %}
+
+{% if e.physical_exam.notes and e.physical_exam.findings %}
+- 其他：{{ e.physical_exam.notes }}
+{% endif %}
+
+## 辅助检查
+
+{% if e.auxiliary_exams.items %}
+{% for item in e.auxiliary_exams.items %}
+- {{ (item.date ~ "，") if item.date else "" }}{{ item.name }}：{{ item.result }}
+{% endfor %}
+{% elif e.auxiliary_exams.notes %}
+{{ e.auxiliary_exams.notes }}
+{% else %}
+【待补充】
+{% endif %}
+
+## 初步诊断
+
+【待医生填写】
+
+## 处理意见
+
+【待医生填写】
+
+---
+
+AI 辅助病历草稿 · 需医生审核

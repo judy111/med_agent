@@ -1,0 +1,125 @@
+from fastapi.testclient import TestClient
+
+from med_agent.api.main import app
+from med_agent.memory import MemoryStore
+from med_agent.review import ReviewQueue
+
+
+def test_health_and_samples():
+    with TestClient(app) as client:
+        health = client.get("/api/health")
+        assert health.status_code == 200
+        payload = health.json()
+        assert payload["llm"]["mock"] is True
+        assert payload["guidelines"]["chunks"] > 0
+
+        dialogue = client.get("/api/samples/dialogue")
+        assert dialogue.status_code == 200
+        assert "患者：" in dialogue.json()["dialogue"]
+
+        questions = client.get("/api/samples/questions")
+        assert questions.status_code == 200
+        assert len(questions.json()["questions"]) >= 3
+
+
+def test_generate_export_and_query(sample_dialogue_text):
+    with TestClient(app) as client:
+        generated = client.post(
+            "/api/emr/generate",
+            json={"dialogue": sample_dialogue_text},
+        )
+        assert generated.status_code == 200
+        data = generated.json()
+        assert data["validation"]["verdict"] == "pass"
+        assert data["validation"]["summary"]["critical"] == 0
+        assert data["finalized"] is True
+        assert data["human_review_required"] is False
+        assert data["term_mappings"]
+        assert "## 主诉" in data["record_markdown"]
+        assert len(data["extraction"]["past_history"]["medications"]) == 3
+
+        exported = client.post(
+            "/api/emr/export",
+            json={"record_markdown": data["record_markdown"]},
+        )
+        assert exported.status_code == 200
+        assert exported.content[:2] == b"PK"
+        assert "wordprocessingml" in exported.headers["content-type"]
+
+        answer = client.post(
+            "/api/guidelines/query",
+            json={"query": "一般高血压患者的降压目标是多少？", "top_k": 4},
+        )
+        assert answer.status_code == 200
+        rag = answer.json()
+        assert rag["insufficient_evidence"] is False
+        assert rag["citations"]
+
+
+def test_guideline_query_with_patient_context(
+    monkeypatch, tmp_path, sample_extraction
+):
+    store = MemoryStore(tmp_path / "memory")
+    store.write("P-100", sample_extraction, "case-1")
+    monkeypatch.setattr("med_agent.api.main.get_memory_store", lambda: store)
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/api/guidelines/query",
+            json={
+                "query": "一般高血压患者的降压目标是多少？",
+                "top_k": 4,
+                "patient_id": "P-100",
+            },
+        )
+        assert response.status_code == 200
+        data = response.json()
+        assert data["patient_id"] == "P-100"
+        assert "高血压" in data["patient_context"]
+        assert data["citations"]
+
+
+def test_review_queue_api_approve_writes_memory(
+    monkeypatch, tmp_path, sample_extraction
+):
+    queue = ReviewQueue(tmp_path / "queue.json")
+    store = MemoryStore(tmp_path / "memory")
+    item = queue.enqueue(
+        reason="高风险字段",
+        record_markdown="# draft",
+        extraction=sample_extraction.model_dump(mode="json"),
+        diffs=[],
+        high_risk_fields=["past_history.medications"],
+        patient_scope="P-001",
+        case_id="case-1",
+    )
+    monkeypatch.setattr("med_agent.api.main.get_review_queue", lambda: queue)
+    monkeypatch.setattr("med_agent.api.main.get_memory_store", lambda: store)
+
+    with TestClient(app) as client:
+        listed = client.get("/api/review/queue")
+        assert listed.status_code == 200
+        assert listed.json()["pending"] == 1
+        assert "guideline_evidence" in listed.json()["items"][0]
+        resolved = client.post(
+            f"/api/review/{item.item_id}/resolve",
+            json={"decision": "approved"},
+        )
+        assert resolved.status_code == 200
+        assert resolved.json()["item"]["status"] == "approved"
+        assert resolved.json()["memory_write"]["written"] is True
+    assert "高血压" in store.recall("P-001").diagnoses
+
+
+def test_validation_errors(sample_dialogue_text):
+    with TestClient(app) as client:
+        assert client.post("/api/emr/generate", json={"dialogue": ""}).status_code == 422
+        assert (
+            client.post("/api/guidelines/query", json={"query": ""}).status_code == 422
+        )
+        assert (
+            client.post(
+                "/api/emr/export", json={"record_markdown": ""}
+            ).status_code
+            == 422
+        )

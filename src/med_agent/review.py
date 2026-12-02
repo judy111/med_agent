@@ -1,0 +1,97 @@
+"""文件版人工复核队列（演示用）。
+
+生产可替换为数据库/工单系统；接口保持 enqueue/list/get/resolve。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
+from uuid import uuid4
+
+from .config import get_settings
+from .schemas.review import ReviewEvidence, ReviewItem
+from .schemas.validation import FieldDiff
+
+
+class ReviewQueue:
+    def __init__(self, path: Path):
+        self.path = path
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        if not self.path.exists():
+            self._write([])
+
+    def _read(self) -> list[ReviewItem]:
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            return [ReviewItem.model_validate(item) for item in raw]
+        except Exception:  # noqa: BLE001 - 队列损坏时返回空，避免阻断主流程
+            return []
+
+    def _write(self, items: list[ReviewItem]) -> None:
+        temp = self.path.with_suffix(".tmp")
+        temp.write_text(
+            json.dumps([item.model_dump(mode="json") for item in items], ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        temp.replace(self.path)
+
+    def enqueue(
+        self,
+        *,
+        reason: str,
+        record_markdown: str,
+        extraction: dict,
+        diffs: list[FieldDiff],
+        high_risk_fields: list[str],
+        patient_scope: str | None,
+        case_id: str | None,
+        guideline_evidence: ReviewEvidence | None = None,
+    ) -> ReviewItem:
+        with self._lock:
+            items = self._read()
+            item = ReviewItem(
+                item_id=uuid4().hex[:12],
+                created_at=datetime.now().astimezone().isoformat(timespec="seconds"),
+                patient_scope=patient_scope,
+                case_id=case_id,
+                reason=reason,
+                high_risk_fields=high_risk_fields,
+                diffs=diffs,
+                record_markdown=record_markdown,
+                extraction=extraction,
+                guideline_evidence=guideline_evidence or ReviewEvidence(),
+                status="pending",
+            )
+            items.append(item)
+            self._write(items)
+            return item
+
+    def list(self, limit: int = 50) -> list[ReviewItem]:
+        items = self._read()
+        return sorted(items, key=lambda item: item.created_at, reverse=True)[:limit]
+
+    def get(self, item_id: str) -> ReviewItem | None:
+        return next((item for item in self._read() if item.item_id == item_id), None)
+
+    def resolve(self, item_id: str, decision: str) -> ReviewItem | None:
+        with self._lock:
+            items = self._read()
+            for index, item in enumerate(items):
+                if item.item_id != item_id:
+                    continue
+                item.status = "approved" if decision == "approved" else "rejected"
+                item.resolved_at = datetime.now().astimezone().isoformat(timespec="seconds")
+                items[index] = item
+                self._write(items)
+                return item
+        return None
+
+
+@lru_cache(maxsize=1)
+def get_review_queue() -> ReviewQueue:
+    return ReviewQueue(get_settings().review_queue_path)

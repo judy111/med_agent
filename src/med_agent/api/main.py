@@ -1,0 +1,331 @@
+"""FastAPI 服务入口。"""
+
+from __future__ import annotations
+
+import logging
+import re
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, Literal
+from uuid import uuid4
+
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from ..config import get_settings
+from ..export import markdown_to_docx
+from ..graph.emr_graph import get_emr_graph
+from ..llm import LLMUnavailableError
+from ..memory import get_memory_store
+from ..rag.graph import get_rag_graph
+from ..rag.retriever import get_retriever
+from ..review import get_review_queue
+
+logger = logging.getLogger(__name__)
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+SAMPLE_QUESTIONS = [
+    "一般高血压患者的降压目标是多少？",
+    "稳定性冠心病患者需要长期服用阿司匹林吗？剂量是多少？",
+    "超高危患者的 LDL-C 目标值是多少？",
+    "他汀治疗后 LDL-C 不达标，下一步怎么办？",
+    "心力衰竭患者的血压目标是多少？",
+]
+
+
+class EMRGenerateRequest(BaseModel):
+    dialogue: str = Field(..., min_length=1, description="粘贴的医患对话文本")
+    patient_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="患者 scope ID，用于记忆隔离；不传则不召回/写回记忆",
+    )
+
+
+class EMRGenerateResponse(BaseModel):
+    thread_id: str
+    extraction: dict[str, Any]
+    record_markdown: str
+    validation: dict[str, Any]
+    trace: list[dict[str, Any]]
+    mode: dict[str, Any]
+    branch: str | None = None
+    finalized: bool = False
+    human_review_required: bool = False
+    review_reason: str | None = None
+    review_item_id: str | None = None
+    term_mappings: list[dict[str, Any]] = Field(default_factory=list)
+    drug_interaction_findings: list[dict[str, Any]] = Field(default_factory=list)
+    tool_events: list[dict[str, Any]] = Field(default_factory=list)
+    memory_recalled: dict[str, Any] | None = None
+    memory_write: dict[str, Any] | None = None
+    confidence: dict[str, float] = Field(default_factory=dict)
+    prompt_version: str | None = None
+    model_label: str | None = None
+
+
+class ReviewResolveRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+
+
+class EMRExportRequest(BaseModel):
+    record_markdown: str = Field(..., min_length=1)
+    filename: str = "emr_draft.docx"
+
+
+class RAGQueryRequest(BaseModel):
+    query: str = Field(..., min_length=1, max_length=2000)
+    top_k: int = Field(default=6, ge=1, le=10)
+    latest_only: bool = Field(default=True, description="仅检索各指南家族的最新版本")
+    patient_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="可选患者 scope；用于把历史诊断/过敏/用药作为适用性背景",
+    )
+
+
+class RAGQueryResponse(BaseModel):
+    query: str
+    patient_id: str | None = None
+    patient_context: str | None = None
+    rewritten_query: str | None
+    answer: str
+    insufficient_evidence: bool
+    citations: list[dict[str, Any]]
+    chunks: list[dict[str, Any]]
+    trace: list[dict[str, Any]]
+    mode: dict[str, Any]
+    latest_only: bool = True
+    retrieval_confidence: float = 0.0
+    low_retrieval_confidence: bool = False
+    retrieval_method: str = "bm25"
+
+
+def _setup_logging() -> None:
+    settings = get_settings()
+    logging.basicConfig(
+        level=getattr(logging, settings.log_level.upper(), logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    _setup_logging()
+    settings = get_settings()
+    logger.info("启动心内科 Agent，模型模式：%s", settings.public_info())
+    # 预热，避免首个请求承担建图和 BM25 初始化耗时。
+    get_emr_graph()
+    get_rag_graph()
+    retriever = get_retriever()
+    logger.info("指南语料：%s", retriever.stats())
+    yield
+
+
+app = FastAPI(
+    title="心血管内科 AI 病历助手",
+    version="0.1.0",
+    description="LangGraph + DeepSeek/内网模型的 EMR 生成与指南 RAG 演示。",
+    lifespan=lifespan,
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+if STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.get("/", include_in_schema=False)
+def index():
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/health")
+def health():
+    settings = get_settings()
+    pending = sum(1 for item in get_review_queue().list(limit=1000) if item.status == "pending")
+    return {
+        "status": "ok",
+        "llm": settings.public_info(),
+        "guidelines": get_retriever().stats(),
+        "memory_enabled": settings.memory_enabled,
+        "max_reextract_rounds": settings.max_reextract_rounds,
+        "review_queue_pending": pending,
+        "disclaimer": "AI 辅助工具，输出须经医生审核，不构成诊断或处方。",
+    }
+
+
+@app.get("/api/samples/dialogue")
+def sample_dialogue():
+    settings = get_settings()
+    return {"dialogue": settings.sample_dialogue_path.read_text(encoding="utf-8")}
+
+
+@app.get("/api/samples/questions")
+def sample_questions():
+    return {"questions": SAMPLE_QUESTIONS}
+
+
+@app.get("/api/guidelines")
+def guidelines():
+    retriever = get_retriever()
+    return {
+        "stats": retriever.stats(),
+        "questions": SAMPLE_QUESTIONS,
+    }
+
+
+@app.post("/api/emr/generate", response_model=EMRGenerateResponse)
+def generate_emr(request: EMRGenerateRequest):
+    settings = get_settings()
+    if len(request.dialogue) > settings.max_dialogue_chars:
+        raise HTTPException(
+            status_code=413,
+            detail=f"对话过长（{len(request.dialogue)} 字符），请拆分为不超过 "
+            f"{settings.max_dialogue_chars} 字符的片段。",
+        )
+    thread_id = uuid4().hex
+    try:
+        result = get_emr_graph().invoke(
+            {
+                "dialogue_raw": request.dialogue,
+                "patient_id": request.patient_id,
+                "case_id": thread_id,
+            }
+        )
+    except LLMUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=413, detail=str(exc)) from exc
+    except Exception as exc:
+        # 不记录对话正文，避免 PHI 进入日志。
+        logger.exception("病历生成失败")
+        raise HTTPException(
+            status_code=502,
+            detail="病历生成失败，请检查模型服务配置后重试。",
+        ) from exc
+
+    validation = result["validation"]
+    validation_payload = validation.model_dump(mode="json")
+    validation_payload["summary"] = validation.counts()
+    extraction = result["extraction"]
+    return EMRGenerateResponse(
+        thread_id=thread_id,
+        extraction=extraction.model_dump(mode="json"),
+        record_markdown=result["record_markdown"],
+        validation=validation_payload,
+        trace=result.get("trace", []),
+        mode=settings.public_info(),
+        branch=result.get("branch"),
+        finalized=bool(result.get("finalized")),
+        human_review_required=bool(result.get("human_review_required")),
+        review_reason=result.get("review_reason"),
+        review_item_id=result.get("review_item_id"),
+        term_mappings=result.get("term_mappings", []),
+        drug_interaction_findings=result.get("drug_interaction_findings", []),
+        tool_events=result.get("tool_events", []),
+        memory_recalled=(
+            result["memory"].model_dump(mode="json") if result.get("memory") else None
+        ),
+        memory_write=result.get("memory_write"),
+        confidence=extraction.confidence,
+        prompt_version=result.get("prompt_version"),
+        model_label=result.get("model_label"),
+    )
+
+
+@app.post("/api/emr/export")
+def export_emr(request: EMRExportRequest):
+    if len(request.record_markdown) > 100_000:
+        raise HTTPException(status_code=413, detail="病历文本过长。")
+    buffer = markdown_to_docx(request.record_markdown)
+    safe_name = re.sub(r"[^A-Za-z0-9_.-]", "_", request.filename or "emr_draft.docx")
+    if not safe_name.lower().endswith(".docx"):
+        safe_name += ".docx"
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}"'},
+    )
+
+
+@app.get("/api/review/queue")
+def review_queue(limit: int = 50):
+    items = [item.model_dump(mode="json") for item in get_review_queue().list(limit=limit)]
+    return {"items": items, "pending": sum(1 for item in items if item["status"] == "pending")}
+
+
+@app.post("/api/review/{item_id}/resolve")
+def resolve_review(item_id: str, request: ReviewResolveRequest):
+    item = get_review_queue().resolve(item_id, request.decision)
+    if item is None:
+        raise HTTPException(status_code=404, detail="复核队列条目不存在")
+    memory_result = None
+    if request.decision == "approved" and item.patient_scope and item.extraction:
+        memory_result = get_memory_store().write_from_dict(
+            item.patient_scope, item.extraction, item.case_id
+        ).model_dump(mode="json")
+    return {
+        "item": item.model_dump(mode="json"),
+        "memory_write": memory_result,
+    }
+
+
+@app.post("/api/guidelines/query", response_model=RAGQueryResponse)
+def query_guidelines(request: RAGQueryRequest):
+    settings = get_settings()
+    patient_context = ""
+    if request.patient_id and settings.memory_enabled:
+        try:
+            memory = get_memory_store().recall(request.patient_id)
+            patient_context = memory.to_clinical_context(
+                max_items=settings.rag_patient_context_max_items
+            )
+        except Exception:  # noqa: BLE001 - 患者背景失败不应阻断一般指南问答
+            logger.warning("加载患者背景失败，按一般人群回答")
+    try:
+        result = get_rag_graph().invoke(
+            {
+                "query": request.query,
+                "top_k": request.top_k,
+                "latest_only": request.latest_only,
+                "patient_id": request.patient_id,
+                "patient_context": patient_context,
+            }
+        )
+    except LLMUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("指南检索失败")
+        raise HTTPException(
+            status_code=502,
+            detail="指南检索失败，请检查模型或检索服务后重试。",
+        ) from exc
+
+    answer = result["answer"]
+    chunks = result.get("chunks", [])
+    return RAGQueryResponse(
+        query=request.query,
+        patient_id=request.patient_id,
+        patient_context=patient_context or None,
+        rewritten_query=result.get("rewritten_query"),
+        answer=answer.answer,
+        insufficient_evidence=answer.insufficient_evidence,
+        citations=[
+            citation.model_dump(mode="json") for citation in result.get("citations", [])
+        ],
+        chunks=[chunk.model_dump(mode="json") for chunk in chunks],
+        trace=result.get("trace", []),
+        mode=settings.public_info(),
+        latest_only=request.latest_only,
+        retrieval_confidence=float(result.get("retrieval_confidence", 0.0)),
+        low_retrieval_confidence=bool(result.get("low_retrieval_confidence", False)),
+        retrieval_method=str(result.get("retrieval_method", "bm25")),
+    )

@@ -1,0 +1,52 @@
+# 本地药物相互作用演示表。
+# 仅覆盖少量心血管常见组合，不构成完整相互作用数据库；临床决策需查正式药品说明书/数据库。
+version: demo-1
+interactions:
+  - drugs: [阿司匹林, 华法林]
+    severity: major
+    mechanism: 抗血小板与抗凝作用叠加，出血风险增加
+    recommendation: 核对联合指征，监测 INR、血红蛋白及出血征象
+  - drugs: [阿司匹林, 利伐沙班]
+    severity: major
+    mechanism: 抗血小板与抗凝作用叠加，出血风险增加
+    recommendation: 核对联合指征与疗程，评估出血风险
+  - drugs: [阿司匹林, 氯吡格雷]
+    severity: minor
+    mechanism: 双联抗血小板治疗，出血风险增加
+    recommendation: 核对是否为 PCI 后 DAPT 及计划疗程，不要仅因相互作用自动停药
+  - drugs: [氯吡格雷, 奥美拉唑]
+    severity: major
+    mechanism: 奥美拉唑可能抑制 CYP2C19，降低氯吡格雷活性代谢物生成
+    recommendation: 评估换用泮托拉唑或调整抗血小板方案
+  - drugs: [美托洛尔, 维拉帕米]
+    severity: critical
+    mechanism: 负性变时、负性传导作用叠加，可能导致严重心动过缓或房室传导阻滞
+    recommendation: 避免联用；如必须联用需严密监测心率和房室传导
+  - drugs: [地高辛, 胺碘酮]
+    severity: major
+    mechanism: 胺碘酮可能升高地高辛浓度，增加洋地黄中毒风险
+    recommendation: 监测地高辛浓度、心率及电解质，必要时减量
+  - drugs: [华法林, 胺碘酮]
+    severity: major
+    mechanism: 胺碘酮抑制华法林代谢，INR 升高、出血风险增加
+    recommendation: 加强 INR 监测并调整华法林剂量
+  - drugs: [沙库巴曲缬沙坦, 培哚普利]
+    severity: critical
+    mechanism: ACEI 与 ARNI 联用增加血管性水肿风险
+    recommendation: 禁止联用；ACEI 停用后需间隔至少 36 小时再启动 ARNI
+  - drugs: [沙库巴曲缬沙坦, 依那普利]
+    severity: critical
+    mechanism: ACEI 与 ARNI 联用增加血管性水肿风险
+    recommendation: 禁止联用；ACEI 停用后需间隔至少 36 小时再启动 ARNI
+  - drugs: [阿托伐他汀, 胺碘酮]
+    severity: major
+    mechanism: 胺碘酮可能增加他汀相关肌病风险
+    recommendation: 监测肌痛、肌酸激酶，必要时调整他汀剂量
+  - drugs: [硝酸甘油, 西地那非]
+    severity: critical
+    mechanism: 硝酸酯与 PDE5 抑制剂联用可导致严重低血压
+    recommendation: 禁止联用；西地那非末次给药 24 小时内禁用硝酸酯
+  - drugs: [螺内酯, 呋塞米]
+    severity: minor
+    mechanism: 利尿剂联用可能影响电解质平衡
+    recommendation: 监测血钾、肾功能

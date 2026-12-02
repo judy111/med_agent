@@ -1,0 +1,43 @@
+# 心血管内科常用诊断的 ICD-10 演示映射表。
+# 这不是完整 ICD-10 编码库；映射结果必须由病案编码员/医生确认。
+version: demo-1
+terms:
+  - code: I10
+    name: 原发性高血压
+    aliases: [高血压, 高血压病, 血压高, 原发性高血压]
+  - code: I25.1
+    name: 动脉粥样硬化性心脏病
+    aliases: [冠心病, 冠状动脉粥样硬化性心脏病, 稳定性冠心病, 稳定型心绞痛, 冠状动脉疾病]
+  - code: I21.9
+    name: 急性心肌梗死
+    aliases: [急性心梗, 心梗, 急性心肌梗死, STEMI, NSTEMI]
+  - code: I25.2
+    name: 陈旧性心肌梗死
+    aliases: [陈旧性心梗, 陈旧性心肌梗死, 既往心梗]
+  - code: I50.9
+    name: 心力衰竭
+    aliases: [心衰, 心力衰竭, 充血性心力衰竭, HFrEF, HFpEF]
+  - code: I48
+    name: 心房颤动
+    aliases: [房颤, 心房颤动, 心房纤颤]
+  - code: E78.5
+    name: 高脂血症
+    aliases: [高血脂, 高脂血症, 血脂异常, 高胆固醇血症]
+  - code: E11.9
+    name: 2型糖尿病
+    aliases: [糖尿病, 2型糖尿病, 二型糖尿病, T2DM]
+  - code: I63.9
+    name: 脑梗死
+    aliases: [脑梗, 脑梗死, 缺血性脑卒中, 脑卒中]
+  - code: I42.9
+    name: 心肌病
+    aliases: [心肌病, 扩张型心肌病, 肥厚型心肌病]
+  - code: I38
+    name: 心脏瓣膜病
+    aliases: [心脏瓣膜病, 瓣膜性心脏病, 主动脉瓣狭窄, 二尖瓣反流]
+  - code: I27.0
+    name: 肺动脉高压
+    aliases: [肺动脉高压, 肺高压]
+  - code: R55
+    name: 晕厥
+    aliases: [晕厥, 昏厥]

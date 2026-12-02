@@ -1,0 +1,242 @@
+[
+  {
+    "id": "htn_01",
+    "scenario": "htn",
+    "label": "高血压随访",
+    "dialogue": "dialogues/htn_01.txt",
+    "gold": "gold/htn_01.json",
+    "hard": false
+  },
+  {
+    "id": "htn_02",
+    "scenario": "htn",
+    "label": "高血压随访",
+    "dialogue": "dialogues/htn_02.txt",
+    "gold": "gold/htn_02.json",
+    "hard": false
+  },
+  {
+    "id": "htn_03",
+    "scenario": "htn",
+    "label": "高血压随访",
+    "dialogue": "dialogues/htn_03.txt",
+    "gold": "gold/htn_03.json",
+    "hard": false
+  },
+  {
+    "id": "htn_04",
+    "scenario": "htn",
+    "label": "高血压随访",
+    "dialogue": "dialogues/htn_04.txt",
+    "gold": "gold/htn_04.json",
+    "hard": false
+  },
+  {
+    "id": "htn_05",
+    "scenario": "htn",
+    "label": "高血压随访",
+    "dialogue": "dialogues/htn_05.txt",
+    "gold": "gold/htn_05.json",
+    "hard": true
+  },
+  {
+    "id": "cad_01",
+    "scenario": "cad",
+    "label": "稳定性冠心病随访",
+    "dialogue": "dialogues/cad_01.txt",
+    "gold": "gold/cad_01.json",
+    "hard": false
+  },
+  {
+    "id": "cad_02",
+    "scenario": "cad",
+    "label": "稳定性冠心病随访",
+    "dialogue": "dialogues/cad_02.txt",
+    "gold": "gold/cad_02.json",
+    "hard": false
+  },
+  {
+    "id": "cad_03",
+    "scenario": "cad",
+    "label": "稳定性冠心病随访",
+    "dialogue": "dialogues/cad_03.txt",
+    "gold": "gold/cad_03.json",
+    "hard": false
+  },
+  {
+    "id": "cad_04",
+    "scenario": "cad",
+    "label": "稳定性冠心病随访",
+    "dialogue": "dialogues/cad_04.txt",
+    "gold": "gold/cad_04.json",
+    "hard": false
+  },
+  {
+    "id": "cad_05",
+    "scenario": "cad",
+    "label": "稳定性冠心病随访",
+    "dialogue": "dialogues/cad_05.txt",
+    "gold": "gold/cad_05.json",
+    "hard": true
+  },
+  {
+    "id": "af_01",
+    "scenario": "af",
+    "label": "心房颤动随访",
+    "dialogue": "dialogues/af_01.txt",
+    "gold": "gold/af_01.json",
+    "hard": false
+  },
+  {
+    "id": "af_02",
+    "scenario": "af",
+    "label": "心房颤动随访",
+    "dialogue": "dialogues/af_02.txt",
+    "gold": "gold/af_02.json",
+    "hard": false
+  },
+  {
+    "id": "af_03",
+    "scenario": "af",
+    "label": "心房颤动随访",
+    "dialogue": "dialogues/af_03.txt",
+    "gold": "gold/af_03.json",
+    "hard": false
+  },
+  {
+    "id": "af_04",
+    "scenario": "af",
+    "label": "心房颤动随访",
+    "dialogue": "dialogues/af_04.txt",
+    "gold": "gold/af_04.json",
+    "hard": false
+  },
+  {
+    "id": "af_05",
+    "scenario": "af",
+    "label": "心房颤动随访",
+    "dialogue": "dialogues/af_05.txt",
+    "gold": "gold/af_05.json",
+    "hard": true
+  },
+  {
+    "id": "hf_01",
+    "scenario": "hf",
+    "label": "心力衰竭随访",
+    "dialogue": "dialogues/hf_01.txt",
+    "gold": "gold/hf_01.json",
+    "hard": false
+  },
+  {
+    "id": "hf_02",
+    "scenario": "hf",
+    "label": "心力衰竭随访",
+    "dialogue": "dialogues/hf_02.txt",
+    "gold": "gold/hf_02.json",
+    "hard": false
+  },
+  {
+    "id": "hf_03",
+    "scenario": "hf",
+    "label": "心力衰竭随访",
+    "dialogue": "dialogues/hf_03.txt",
+    "gold": "gold/hf_03.json",
+    "hard": false
+  },
+  {
+    "id": "hf_04",
+    "scenario": "hf",
+    "label": "心力衰竭随访",
+    "dialogue": "dialogues/hf_04.txt",
+    "gold": "gold/hf_04.json",
+    "hard": false
+  },
+  {
+    "id": "hf_05",
+    "scenario": "hf",
+    "label": "心力衰竭随访",
+    "dialogue": "dialogues/hf_05.txt",
+    "gold": "gold/hf_05.json",
+    "hard": true
+  },
+  {
+    "id": "lipids_01",
+    "scenario": "lipids",
+    "label": "血脂异常随访",
+    "dialogue": "dialogues/lipids_01.txt",
+    "gold": "gold/lipids_01.json",
+    "hard": false
+  },
+  {
+    "id": "lipids_02",
+    "scenario": "lipids",
+    "label": "血脂异常随访",
+    "dialogue": "dialogues/lipids_02.txt",
+    "gold": "gold/lipids_02.json",
+    "hard": false
+  },
+  {
+    "id": "lipids_03",
+    "scenario": "lipids",
+    "label": "血脂异常随访",
+    "dialogue": "dialogues/lipids_03.txt",
+    "gold": "gold/lipids_03.json",
+    "hard": false
+  },
+  {
+    "id": "lipids_04",
+    "scenario": "lipids",
+    "label": "血脂异常随访",
+    "dialogue": "dialogues/lipids_04.txt",
+    "gold": "gold/lipids_04.json",
+    "hard": false
+  },
+  {
+    "id": "lipids_05",
+    "scenario": "lipids",
+    "label": "血脂异常随访",
+    "dialogue": "dialogues/lipids_05.txt",
+    "gold": "gold/lipids_05.json",
+    "hard": true
+  },
+  {
+    "id": "pci_01",
+    "scenario": "pci",
+    "label": "PCI术后随访",
+    "dialogue": "dialogues/pci_01.txt",
+    "gold": "gold/pci_01.json",
+    "hard": false
+  },
+  {
+    "id": "pci_02",
+    "scenario": "pci",
+    "label": "PCI术后随访",
+    "dialogue": "dialogues/pci_02.txt",
+    "gold": "gold/pci_02.json",
+    "hard": false
+  },
+  {
+    "id": "pci_03",
+    "scenario": "pci",
+    "label": "PCI术后随访",
+    "dialogue": "dialogues/pci_03.txt",
+    "gold": "gold/pci_03.json",
+    "hard": false
+  },
+  {
+    "id": "pci_04",
+    "scenario": "pci",
+    "label": "PCI术后随访",
+    "dialogue": "dialogues/pci_04.txt",
+    "gold": "gold/pci_04.json",
+    "hard": false
+  },
+  {
+    "id": "pci_05",
+    "scenario": "pci",
+    "label": "PCI术后随访",
+    "dialogue": "dialogues/pci_05.txt",
+    "gold": "gold/pci_05.json",
+    "hard": true
+  }
+]
