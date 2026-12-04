@@ -88,7 +88,11 @@ class IntakeCoordinator:
             ],
         }
 
-    def recall_memory(self, patient_id: str | None) -> dict:
+    def recall_memory(
+        self,
+        patient_id: str | None,
+        query: str | None = None,
+    ) -> dict:
         started = time.perf_counter()
         settings = self.deps.settings
         if not settings.memory_enabled:
@@ -110,7 +114,7 @@ class IntakeCoordinator:
                 ],
             }
 
-        result = tools.recall_memory(self.deps, patient_id)
+        result = tools.recall_memory(self.deps, patient_id, query)
         if not result.ok or not isinstance(result.output, PatientMemory):
             logger.warning("患者记忆召回失败，使用空记忆：%s", result.message)
             memory = PatientMemory(scope_id=patient_id)

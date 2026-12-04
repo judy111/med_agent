@@ -186,7 +186,7 @@ LLM 层：
 
 ### 8. FastAPI + 前端
 
-- 病历生成 / 指南问答 / 复核队列三个 Tab。
+- 病历生成 / 指南问答 / 复核队列 / 记忆冲突四个 Tab。
 - 病历生成和指南问答都支持患者 ID（记忆 scope）输入。
 - 展示抽取 JSON、置信度、差异报告、工具结果、复核队列。
 - 复核面板展示自动检索的指南参考证据。
@@ -311,6 +311,66 @@ EMBEDDING_API_KEY=internal-placeholder
 
 不配置时使用 BM25，仍可完成检索与引用回答。
 
+### 可选：Postgres 患者记忆
+
+演示默认使用本地 JSON；生产可切换到 Postgres（Phase 1/2）：
+
+```bash
+uv sync --extra postgres
+psql "$MEMORY_DB_URL" -f scripts/sql/001_memory.sql
+```
+
+```dotenv
+# dual：迁移期双写 Postgres；影子读比对，验证后再切读
+MEMORY_BACKEND=dual
+MEMORY_DB_URL=postgresql://user:pass@127.0.0.1:5432/med_agent
+MEMORY_TENANT_ID=default
+MEMORY_POOL_MIN_SIZE=1
+MEMORY_POOL_MAX_SIZE=4
+MEMORY_SHADOW_READ=true
+MEMORY_READ_SOURCE=json
+MEMORY_RECALL_MAX_ITEMS=20
+MEMORY_CACHE_TTL_SECONDS=30
+MEMORY_CACHE_MAX_ENTRIES=256
+# 按租户灰度切读：MEMORY_POSTGRES_READ_TENANTS=tenant-a,tenant-b
+# MEMORY_TTL_DAYS=90
+```
+
+`MEMORY_SHADOW_READ=true` 时每次召回同时读 JSON 和 Postgres，只记录差异计数，不输出 PHI；`/api/health` 的 `memory_shadow` 可查看匹配率和字段差异。租户命中 `MEMORY_POSTGRES_READ_TENANTS` 或 `MEMORY_READ_SOURCE=postgres` 时改读 Postgres；回滚可切回 `json` 或 `MEMORY_BACKEND=json`。
+
+相关性召回：过敏史全量注入；诊断/用药按“文本相似 + 新近度 + 类别权重”排序，最多取 `MEMORY_RECALL_MAX_ITEMS` 条。
+
+召回缓存：`PostgresMemoryStore` 使用进程内 LRU 缓存，写回或冲突裁决后按 scope 失效；`MEMORY_CACHE_TTL_SECONDS=0` 可关闭。多 worker 部署时各进程独立缓存，TTL 是跨进程一致性的上限。
+
+运维接口与清理：
+
+```bash
+# 记忆数量统计（按患者可选）
+curl "http://127.0.0.1:8000/api/memory/stats?patient_id=P-001"
+
+# 仅清理过期访问审计日志，不删除临床记忆
+uv run python scripts/purge_memory.py --dry-run
+uv run python scripts/purge_memory.py
+```
+
+测试会自动创建非超级用户 `med_app` 并用它连接，确保 RLS 租户隔离真的生效。
+
+迁移旧 JSON 记忆（可重复执行）：
+
+```bash
+uv run python scripts/migrate_memory.py --dry-run
+uv run python scripts/migrate_memory.py
+```
+
+集成测试默认用 `pgserver` 启动临时嵌入式 PostgreSQL 并自动建表：
+
+```bash
+uv run pytest tests/test_memory_postgres.py -q
+
+# 也可以指定真实库（需先执行 001_memory.sql）
+MEMORY_TEST_DB_URL=postgresql://... uv run pytest tests/test_memory_postgres.py -q
+```
+
 ---
 
 ## 验证
@@ -336,7 +396,9 @@ uv run python scripts/run_eval.py
 当前结果：
 
 ```text
-93 passed
+141 passed
+# Postgres 集成测试使用 pgserver 嵌入式实例，自动建表
+# 测试连接使用非超级用户 med_app，RLS 真正生效
 
 30 条评测：
   字段级 P/R/F1 = 0.990 / 1.000 / 0.995
@@ -436,6 +498,20 @@ curl -X POST http://127.0.0.1:8000/api/review/<item_id>/resolve \
 ```
 
 每个条目包含 `guideline_evidence`：`query`、`low_confidence` 和 `citations`（指南名/年份/章节/页码/推荐等级/原文/来源链接）。它是复核参考，不改变 `status` 或定稿逻辑。
+
+### 记忆冲突
+
+Postgres / dual 后端会在写入时检测过敏否认、诊断否认和停药冲突；JSON 后端返回空列表。
+
+```bash
+# 查询待裁决冲突
+curl "http://127.0.0.1:8000/api/memory/conflicts?patient_id=P-001"
+
+# 医生裁决：approved / rejected
+curl -X POST http://127.0.0.1:8000/api/memory/conflicts/<conflict_id>/resolve \
+  -H "Content-Type: application/json" \
+  -d '{"decision":"approved","actor":"doctor:1"}'
+```
 
 ### 导出 DOCX
 

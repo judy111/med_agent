@@ -70,6 +70,11 @@ class ReviewResolveRequest(BaseModel):
     decision: Literal["approved", "rejected"]
 
 
+class MemoryConflictResolveRequest(BaseModel):
+    decision: Literal["approved", "rejected"]
+    actor: str = Field(default="doctor", max_length=64)
+
+
 class EMRExportRequest(BaseModel):
     record_markdown: str = Field(..., min_length=1)
     filename: str = "emr_draft.docx"
@@ -151,11 +156,14 @@ def index():
 def health():
     settings = get_settings()
     pending = sum(1 for item in get_review_queue().list(limit=1000) if item.status == "pending")
+    shadow = getattr(get_memory_store(), "shadow_stats", None)
     return {
         "status": "ok",
         "llm": settings.public_info(),
         "guidelines": get_retriever().stats(),
         "memory_enabled": settings.memory_enabled,
+        "memory_backend": settings.memory_backend,
+        "memory_shadow": shadow.snapshot() if shadow is not None else None,
         "max_reextract_rounds": settings.max_reextract_rounds,
         "review_queue_pending": pending,
         "disclaimer": "AI 辅助工具，输出须经医生审核，不构成诊断或处方。",
@@ -278,13 +286,61 @@ def resolve_review(item_id: str, request: ReviewResolveRequest):
     }
 
 
+@app.get("/api/memory/conflicts")
+def list_memory_conflicts(
+    patient_id: str,
+    status: Literal["pending", "approved", "rejected"] = "pending",
+):
+    store = get_memory_store()
+    lister = getattr(store, "list_conflicts", None)
+    conflicts = lister(patient_id, status=status) if lister is not None else []
+    return {
+        "patient_id": patient_id,
+        "status": status,
+        "conflicts": [item.model_dump(mode="json") for item in conflicts],
+    }
+
+
+@app.get("/api/memory/stats")
+def memory_stats(patient_id: str | None = None):
+    store = get_memory_store()
+    stats = getattr(store, "stats", None)
+    return {
+        "backend": get_settings().memory_backend,
+        "scope_id": patient_id,
+        "stats": stats(patient_id) if stats is not None else None,
+    }
+
+
+@app.post("/api/memory/conflicts/{conflict_id}/resolve")
+def resolve_memory_conflict(
+    conflict_id: str,
+    request: MemoryConflictResolveRequest,
+):
+    store = get_memory_store()
+    resolver = getattr(store, "resolve_conflict", None)
+    if resolver is None:
+        raise HTTPException(status_code=400, detail="当前记忆后端不支持冲突裁决")
+    conflict = resolver(
+        conflict_id,
+        decision=request.decision,
+        actor=request.actor,
+    )
+    if conflict is None:
+        raise HTTPException(status_code=404, detail="记忆冲突不存在")
+    return {"conflict": conflict.model_dump(mode="json")}
+
+
 @app.post("/api/guidelines/query", response_model=RAGQueryResponse)
 def query_guidelines(request: RAGQueryRequest):
     settings = get_settings()
     patient_context = ""
     if request.patient_id and settings.memory_enabled:
         try:
-            memory = get_memory_store().recall(request.patient_id)
+            memory = get_memory_store().recall(
+                request.patient_id,
+                query=request.query,
+            )
             patient_context = memory.to_clinical_context(
                 max_items=settings.rag_patient_context_max_items
             )

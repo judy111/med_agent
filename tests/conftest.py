@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import tempfile
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 os.environ["LLM_PROVIDER"] = "mock"
 os.environ["ALLOW_MOCK_FALLBACK"] = "true"
@@ -35,3 +36,88 @@ def sample_dialogue_text(settings) -> str:
 def sample_extraction(settings) -> EMRExtraction:
     path = settings.sample_dialogue_path.parent / "sample_extraction.json"
     return EMRExtraction.model_validate_json(path.read_text(encoding="utf-8"))
+
+
+APP_DB_ROLE = "med_app"
+APP_DB_PASSWORD = "med_app_test"
+
+
+def _app_uri(admin_uri: str) -> str:
+    parts = urlsplit(admin_uri)
+    host = parts.hostname or "127.0.0.1"
+    port = f":{parts.port}" if parts.port else ""
+    netloc = f"{APP_DB_ROLE}:{APP_DB_PASSWORD}@{host}{port}"
+    return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
+
+
+def _ensure_app_role(admin_uri: str) -> None:
+    """创建非超级用户应用角色，确保 RLS 真正生效。"""
+    import psycopg
+
+    with psycopg.connect(admin_uri) as conn:
+        conn.execute(
+            f"""
+            DO $$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_roles WHERE rolname = '{APP_DB_ROLE}'
+                ) THEN
+                    CREATE ROLE {APP_DB_ROLE} LOGIN PASSWORD '{APP_DB_PASSWORD}'
+                        NOSUPERUSER NOBYPASSRLS;
+                ELSE
+                    ALTER ROLE {APP_DB_ROLE} WITH LOGIN PASSWORD '{APP_DB_PASSWORD}'
+                        NOSUPERUSER NOBYPASSRLS;
+                END IF;
+            END
+            $$;
+            """
+        )
+        conn.execute(f"GRANT USAGE ON SCHEMA public TO {APP_DB_ROLE}")
+        conn.execute(
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public "
+            f"TO {APP_DB_ROLE}"
+        )
+        conn.execute(
+            f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {APP_DB_ROLE}"
+        )
+        conn.execute(
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+            f"GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {APP_DB_ROLE}"
+        )
+        conn.execute(
+            "ALTER DEFAULT PRIVILEGES IN SCHEMA public "
+            f"GRANT USAGE, SELECT ON SEQUENCES TO {APP_DB_ROLE}"
+        )
+
+
+@pytest.fixture(scope="session")
+def postgres_admin_url(tmp_path_factory):
+    """管理员连接串：用于建表、创建应用角色和清理测试数据。"""
+    external = os.environ.get("MEMORY_TEST_DB_URL")
+    if external:
+        _ensure_app_role(external)
+        yield external
+        return
+
+    try:
+        import pgserver
+    except ImportError:
+        pytest.skip("需要 MEMORY_TEST_DB_URL，或安装 pgserver 以启用本地集成测试")
+
+    schema = (
+        Path(__file__).resolve().parents[1] / "scripts" / "sql" / "001_memory.sql"
+    )
+    base = tmp_path_factory.mktemp("pgserver")
+    server = pgserver.get_server(base / "data", cleanup_mode="delete")
+    try:
+        server.psql(schema.read_text(encoding="utf-8"))
+        _ensure_app_role(server.get_uri())
+        yield server.get_uri()
+    finally:
+        server.cleanup()
+
+
+@pytest.fixture(scope="session")
+def postgres_url(postgres_admin_url):
+    """非超级用户连接串：受 RLS 约束，接近生产应用角色。"""
+    return _app_uri(postgres_admin_url)

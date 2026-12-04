@@ -178,8 +178,15 @@ def render_record(deps: AgentDeps, extraction: Any) -> ToolResult:
     return invoke("record.render", lambda: deps.render_emr(extraction))
 
 
-def recall_memory(deps: AgentDeps, patient_id: str) -> ToolResult:
-    return invoke("memory.recall", lambda: deps.get_memory_store().recall(patient_id))
+def recall_memory(
+    deps: AgentDeps,
+    patient_id: str,
+    query: str | None = None,
+) -> ToolResult:
+    return invoke(
+        "memory.recall",
+        lambda: deps.get_memory_store().recall(patient_id, query=query),
+    )
 
 
 def write_memory(

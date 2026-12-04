@@ -33,6 +33,7 @@
       <button class="tab active" data-tab="emr">病历生成</button>
       <button class="tab" data-tab="rag">指南问答</button>
       <button class="tab" data-tab="review">复核队列 <span id="reviewCount" class="tab-count">0</span></button>
+      <button class="tab" data-tab="conflicts">记忆冲突 <span id="conflictCount" class="tab-count">0</span></button>
     </nav>
 
     <section id="panel-emr" class="panel active">
@@ -116,6 +117,30 @@
             <div class="empty-icon">🧭</div>
             <h2>队列为空</h2>
             <p>没有待处理的人工复核条目。</p>
+          </div>
+        </div>
+      </article>
+    </section>
+
+    <section id="panel-conflicts" class="panel">
+      <article class="card review-card">
+        <div class="card-head">
+          <div>
+            <h2>患者记忆冲突</h2>
+            <p class="hint">既往记忆与本次记录矛盾时进入待裁决列表；批准后才更新患者记忆，驳回则保留原记录。</p>
+          </div>
+          <button id="refreshConflictsBtn" class="btn ghost" type="button">刷新</button>
+        </div>
+        <div class="toolbar" style="margin:0 0 14px">
+          <input id="conflictPatientIdInput" class="text-input" type="text" maxlength="64"
+                 placeholder="输入患者 ID，如 P-DEMO-001" style="max-width:360px">
+          <button id="loadConflictsBtn" class="btn primary small" type="button">查询冲突</button>
+        </div>
+        <div id="conflictList" class="review-queue">
+          <div class="empty-state">
+            <div class="empty-icon">⚖️</div>
+            <h2>还没有查询冲突</h2>
+            <p>输入患者 ID 后查询待裁决的过敏、诊断或用药冲突。</p>
           </div>
         </div>
       </article>

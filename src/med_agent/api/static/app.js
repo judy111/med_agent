@@ -240,6 +240,13 @@ const actionLabels = {
   remove: "删除",
 };
 
+const conflictCategoryLabels = {
+  allergy: "过敏",
+  diagnosis: "诊断",
+  medication: "用药",
+  surgery: "手术",
+};
+
 function renderIssues(issues, diffs) {
   if (!issues || !issues.length) {
     return `<div class="no-issues">规则、工具与 LLM 校验均未发现问题。仍请医生完成最终审核。</div>`;
@@ -360,6 +367,7 @@ function renderEMRResult(data) {
   const mappings = data.term_mappings || [];
   const manualCodes = mappings.filter((item) => item.status === "needs_manual_coding").length;
   const memoryWrite = data.memory_write || {};
+  const memoryConflicts = memoryWrite.conflicts || [];
   const memoryRecalled = data.memory_recalled || {};
   const memoryRecallLabel = [
     memoryRecalled.diagnoses?.length ? `诊断${memoryRecalled.diagnoses.length}` : "",
@@ -380,6 +388,17 @@ function renderEMRResult(data) {
         </div>
       </div>`
     : "";
+  const conflictBanner = memoryConflicts.length
+    ? `<div class="review-banner">
+        <div>
+          <strong>检测到 ${memoryConflicts.length} 条患者记忆冲突</strong>
+          <p>既往记忆与本次记录不一致，需要医生裁决后才能更新患者记忆。</p>
+        </div>
+        <div class="toolbar" style="margin:0">
+          <button id="goConflictsBtn" class="btn ghost small" type="button">查看记忆冲突</button>
+        </div>
+      </div>`
+    : "";
 
   const container = $("#emrResult");
   container.innerHTML = `
@@ -394,6 +413,7 @@ function renderEMRResult(data) {
       </div>
     </div>
     ${reviewBanner}
+    ${conflictBanner}
     <div class="mode-strip">
       ${mockTag}
       <span class="tag ${humanReview ? "warn" : ""}">编排：${escapeHtml(branchLabels[branch] || branch)}</span>
@@ -479,6 +499,13 @@ function renderEMRResult(data) {
       loadReviewQueue();
     });
   }
+  const goConflictsBtn = $("#goConflictsBtn");
+  if (goConflictsBtn) {
+    goConflictsBtn.addEventListener("click", () => {
+      $("#conflictPatientIdInput").value = $("#patientIdInput").value.trim();
+      switchTab("conflicts");
+    });
+  }
   if (humanReview) loadReviewQueue();
 }
 
@@ -502,7 +529,10 @@ async function generateEMR() {
     });
     applyMode(data.mode);
     renderEMRResult(data);
-    if (data.human_review_required) {
+    const conflicts = data.memory_write?.conflicts || [];
+    if (conflicts.length) {
+      showToast(`检测到 ${conflicts.length} 条记忆冲突，请查看“记忆冲突”`);
+    } else if (data.human_review_required) {
       showToast("已转人工复核队列，请查看“复核队列”");
     } else {
       showToast("病历草稿已生成，请核对校验报告");
@@ -765,6 +795,9 @@ function renderReviewQueue(items) {
       ${highRisk ? `<div class="mode-strip">${highRisk}</div>` : ""}
       ${diffs ? `<div class="review-diffs">${diffs}</div>` : ""}
       ${evidenceHtml}
+      ${item.patient_scope ? `<div class="toolbar" style="margin:8px 0 0">
+        <button class="btn ghost small" data-conflict-scope="${escapeHtml(item.patient_scope)}" type="button">查看该患者记忆冲突</button>
+      </div>` : ""}
       <details class="trace-details">
         <summary>查看病历草稿</summary>
         <div class="md-body">${renderMarkdown(item.record_markdown || "")}</div>
@@ -775,6 +808,12 @@ function renderReviewQueue(items) {
   container.querySelectorAll("[data-review-id]").forEach((button) => {
     button.addEventListener("click", () => {
       resolveReviewItem(button.dataset.reviewId, button.dataset.decision, button);
+    });
+  });
+  container.querySelectorAll("[data-conflict-scope]").forEach((button) => {
+    button.addEventListener("click", () => {
+      $("#conflictPatientIdInput").value = button.dataset.conflictScope;
+      switchTab("conflicts");
     });
   });
 }
@@ -795,16 +834,130 @@ async function resolveReviewItem(itemId, decision, button) {
   button.disabled = true;
   button.textContent = "处理中…";
   try {
-    await fetchJSON(`/api/review/${encodeURIComponent(itemId)}/resolve`, {
+    const data = await fetchJSON(`/api/review/${encodeURIComponent(itemId)}/resolve`, {
       method: "POST",
       body: JSON.stringify({ decision }),
     });
-    showToast(decision === "approved" ? "已批准并写入患者记忆" : "已驳回");
+    const conflicts = data.memory_write?.conflicts || [];
+    if (conflicts.length) {
+      showToast(`已处理；检测到 ${conflicts.length} 条记忆冲突，请查看“记忆冲突”`);
+    } else {
+      showToast(decision === "approved" ? "已批准并写入患者记忆" : "已驳回");
+    }
     await loadReviewQueue();
   } catch (error) {
     showToast(error.message);
     button.disabled = false;
     button.textContent = decision === "approved" ? "批准并写入记忆" : "驳回";
+  }
+}
+
+function renderMemoryConflicts(conflicts) {
+  const container = $("#conflictList");
+  const count = $("#conflictCount");
+  if (count) count.textContent = String((conflicts || []).length);
+  if (!conflicts || !conflicts.length) {
+    container.innerHTML = `<div class="empty-state">
+      <div class="empty-icon">✅</div>
+      <h2>没有待裁决冲突</h2>
+      <p>该患者的既往记忆与本次记录没有发现需要人工确认的矛盾。</p>
+    </div>`;
+    return;
+  }
+
+  container.innerHTML = conflicts.map((item) => {
+    const category = conflictCategoryLabels[item.category] || item.category;
+    const existing = item.existing_value || {};
+    const incoming = item.incoming_value || {};
+    const actionLabels = {
+      deny_allergies: "本次记录否认过敏",
+      deny_diagnosis: "本次记录否认该诊断",
+      stop_medication: "本次记录提示停药",
+    };
+    const action = actionLabels[incoming.action] || "本次记录与既往记忆不一致";
+    const quote = incoming.source_quote
+      ? String(incoming.source_quote).slice(0, 80)
+      : "";
+    return `<article class="review-item">
+      <div class="result-head">
+        <div>
+          <span class="verdict review">待裁决</span>
+          <h3>${escapeHtml(category)}冲突</h3>
+          <div class="muted">${escapeHtml(item.created_at || "")} · case=${escapeHtml(item.source_case_id || "无")} · #${escapeHtml(item.conflict_id)}</div>
+        </div>
+      </div>
+      <p>${escapeHtml(item.summary || action)}</p>
+      <div class="mode-strip">
+        <span class="tag warn">${escapeHtml(action)}</span>
+        ${existing.display_value ? `<span class="tag">既往：${escapeHtml(existing.display_value)}</span>` : ""}
+        ${quote ? `<span class="tag">原文：${escapeHtml(quote)}</span>` : ""}
+      </div>
+      <details class="trace-details">
+        <summary>查看冲突详情</summary>
+        <pre>${escapeHtml(JSON.stringify({ existing_value: existing, incoming_value: incoming }, null, 2))}</pre>
+      </details>
+      <div class="toolbar" style="margin:8px 0 0">
+        <button class="btn primary small" data-conflict-id="${escapeHtml(item.conflict_id)}" data-decision="approved" type="button">批准并更新记忆</button>
+        <button class="btn ghost small" data-conflict-id="${escapeHtml(item.conflict_id)}" data-decision="rejected" type="button">驳回</button>
+      </div>
+    </article>`;
+  }).join("");
+
+  container.querySelectorAll("[data-conflict-id]").forEach((button) => {
+    button.addEventListener("click", () => {
+      resolveMemoryConflict(button.dataset.conflictId, button.dataset.decision, button);
+    });
+  });
+}
+
+async function loadMemoryConflicts(patientId = null) {
+  const input = $("#conflictPatientIdInput");
+  if (patientId) input.value = patientId;
+  const scope = (input.value || "").trim();
+  const container = $("#conflictList");
+  if (!scope) {
+    if ($("#conflictCount")) $("#conflictCount").textContent = "0";
+    container.innerHTML = `<div class="empty-state">
+      <div class="empty-icon">⚖️</div>
+      <h2>请先输入患者 ID</h2>
+      <p>记忆冲突按患者 scope 查询。</p>
+    </div>`;
+    return;
+  }
+  setLoading(container, "正在加载记忆冲突…");
+  try {
+    const data = await fetchJSON(
+      `/api/memory/conflicts?patient_id=${encodeURIComponent(scope)}`
+    );
+    renderMemoryConflicts(data.conflicts || []);
+  } catch (error) {
+    renderError(container, error.message);
+    showToast(error.message);
+  }
+}
+
+async function resolveMemoryConflict(conflictId, decision, button) {
+  if (!conflictId) return;
+  button.disabled = true;
+  button.textContent = "处理中…";
+  try {
+    await fetchJSON(
+      `/api/memory/conflicts/${encodeURIComponent(conflictId)}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision, actor: "doctor" }),
+      }
+    );
+    showToast(
+      decision === "approved"
+        ? "已批准并更新患者记忆"
+        : "已驳回，原记忆保持不变"
+    );
+    await loadMemoryConflicts();
+  } catch (error) {
+    showToast(error.message);
+    button.disabled = false;
+    button.textContent = decision === "approved" ? "批准并更新记忆" : "驳回";
   }
 }
 
@@ -816,6 +969,9 @@ function switchTab(name) {
     item.classList.toggle("active", item.id === `panel-${name}`);
   });
   if (name === "review") loadReviewQueue();
+  if (name === "conflicts" && $("#conflictPatientIdInput").value.trim()) {
+    loadMemoryConflicts();
+  }
 }
 
 function initTabs() {
@@ -831,6 +987,11 @@ function init() {
   $("#generateBtn").addEventListener("click", generateEMR);
   $("#askBtn").addEventListener("click", askGuidelines);
   $("#refreshQueueBtn").addEventListener("click", loadReviewQueue);
+  $("#refreshConflictsBtn").addEventListener("click", () => loadMemoryConflicts());
+  $("#loadConflictsBtn").addEventListener("click", () => loadMemoryConflicts());
+  $("#conflictPatientIdInput").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") loadMemoryConflicts();
+  });
   $("#queryInput").addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       askGuidelines();

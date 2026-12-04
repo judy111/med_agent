@@ -5,6 +5,14 @@ from med_agent.memory import MemoryStore
 from med_agent.review import ReviewQueue
 
 
+def test_index_contains_conflict_panel():
+    with TestClient(app) as client:
+        html = client.get("/").text
+    assert 'data-tab="conflicts"' in html
+    assert 'id="conflictList"' in html
+    assert "患者记忆冲突" in html
+
+
 def test_health_and_samples():
     with TestClient(app) as client:
         health = client.get("/api/health")
@@ -12,6 +20,8 @@ def test_health_and_samples():
         payload = health.json()
         assert payload["llm"]["mock"] is True
         assert payload["guidelines"]["chunks"] > 0
+        assert payload["memory_backend"] == "json"
+        assert payload["memory_shadow"] is None
 
         dialogue = client.get("/api/samples/dialogue")
         assert dialogue.status_code == 200
@@ -54,6 +64,73 @@ def test_generate_export_and_query(sample_dialogue_text):
         rag = answer.json()
         assert rag["insufficient_evidence"] is False
         assert rag["citations"]
+
+
+def test_memory_conflict_endpoints(monkeypatch):
+    from med_agent.schemas.memory import MemoryConflict
+
+    class ConflictStore:
+        def __init__(self):
+            self.calls = []
+
+        def list_conflicts(self, patient_id, *, status="pending"):
+            return [
+                MemoryConflict(
+                    conflict_id="conflict-1",
+                    category="allergy",
+                    created_at="2026-01-01T10:00:00+08:00",
+                    summary="既往过敏“青霉素”，本次记录“否认药物过敏”。",
+                    status=status,
+                )
+            ]
+
+        def resolve_conflict(self, conflict_id, *, decision, actor="doctor"):
+            self.calls.append((conflict_id, decision, actor))
+            return MemoryConflict(
+                conflict_id=conflict_id,
+                category="allergy",
+                created_at="2026-01-01T10:00:00+08:00",
+                summary="既往过敏“青霉素”，本次记录“否认药物过敏”。",
+                status=decision,
+                resolved_by=actor,
+                resolved_at="2026-01-01T11:00:00+08:00",
+            )
+
+        def stats(self, patient_id=None):
+            return {
+                "scope_id": patient_id,
+                "items": {"allergy": {"active": 1}},
+                "conflicts": {},
+                "cases": 1,
+                "access_log": 2,
+            }
+
+    store = ConflictStore()
+    monkeypatch.setattr("med_agent.api.main.get_memory_store", lambda: store)
+
+    with TestClient(app) as client:
+        listed = client.get(
+            "/api/memory/conflicts",
+            params={"patient_id": "patient-a"},
+        )
+        assert listed.status_code == 200
+        assert listed.json()["conflicts"][0]["conflict_id"] == "conflict-1"
+
+        resolved = client.post(
+            "/api/memory/conflicts/conflict-1/resolve",
+            json={"decision": "approved", "actor": "doctor:1"},
+        )
+        assert resolved.status_code == 200
+        assert resolved.json()["conflict"]["status"] == "approved"
+
+        stats = client.get(
+            "/api/memory/stats",
+            params={"patient_id": "patient-a"},
+        )
+        assert stats.status_code == 200
+        assert stats.json()["stats"]["items"]["allergy"]["active"] == 1
+
+    assert store.calls == [("conflict-1", "approved", "doctor:1")]
 
 
 def test_guideline_query_with_patient_context(

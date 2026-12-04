@@ -79,6 +79,23 @@ class Settings(BaseSettings):
     memory_dir: Path = PACKAGE_DIR / "data" / "memory"
     review_queue_path: Path = PACKAGE_DIR / "data" / "review_queue" / "queue.json"
     memory_enabled: bool = True
+
+    # 记忆后端：json 为演示实现；postgres 为生产实现；dual 为迁移期双写。
+    memory_backend: Literal["json", "postgres", "dual"] = "json"
+    memory_db_url: str = ""
+    memory_tenant_id: str = "default"
+    memory_pool_min_size: int = 1
+    memory_pool_max_size: int = 4
+    # dual 模式：影子读比对 + 按租户灰度切读。
+    memory_shadow_read: bool = True
+    memory_read_source: Literal["json", "postgres"] = "json"
+    memory_postgres_read_tenants: str = ""
+    memory_recall_max_items: int = 20
+    # 进程内召回缓存；0 表示关闭。多进程部署时仅作单 worker 优化。
+    memory_cache_ttl_seconds: int = 30
+    memory_cache_max_entries: int = 256
+    memory_ttl_days: int = 0
+    memory_encryption_key_id: str = ""
     max_reextract_rounds: int = 1
     max_reextract_fields: int = 4
     high_risk_confidence_threshold: float = 0.55

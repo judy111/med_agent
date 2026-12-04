@@ -110,7 +110,10 @@ def _preprocess_node(state: EMRState) -> dict:
 
 def _memory_recall_node(state: EMRState) -> dict:
     coordinator = IntakeCoordinator(_build_deps())
-    return coordinator.recall_memory(state.get("patient_id"))
+    return coordinator.recall_memory(
+        state.get("patient_id"),
+        state.get("dialogue_raw", ""),
+    )
 
 
 def _extract_node(state: EMRState) -> dict:
