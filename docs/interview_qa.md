@@ -435,7 +435,35 @@ cjk_chars + ceil(other_chars / 4)
 
 ### Q26.2 `select_dialogue_turns` 能举个具体例子吗？
 
-**一句话：按关键词给轮次打分 → 取 top-N → 带相邻轮 → 按字符预算逐行拼接；`keep_turns` 无条件保留。**
+**一句话：它是对话上下文的抽取式压缩器——按关键词给轮次打分 → 取 top-N → 带相邻轮 → 按字符预算逐行拼接；`keep_turns` 无条件保留，单轮原文不截断。**
+
+**函数做什么**
+
+`select_dialogue_turns`（`context.py:58-135`）的输入是完整 `Dialogue`、当前任务关心的关键词、预算和必须保留的轮次；输出一段可直接拼进 prompt 的轮次摘录，以及这次实际选了哪些轮：
+
+```python
+select_dialogue_turns(
+    dialogue: Dialogue,              # parse_dialogue 产出的结构化对话
+    keywords: Iterable[str] = (),    # 当前任务关心的词
+    *,
+    keep_turns: Iterable[int] = (),  # 必须保留的轮次（通常是 evidence 轮）
+    max_chars: int = 12_000,         # 字符预算
+    max_turns: int = 24,             # 打分选轮上限
+    include_neighbors: int = 0,      # 选中轮前后各带几轮
+) -> DialogueSelection              # text / turns / context_chars / dialogue_chars / total_turns
+```
+
+处理分五步：
+
+1. **关键词归一化**：`normalize_for_match` 先统一全半角、中文数字、单位和频次，再转小写、去掉标点（保留汉字/数字/字母/小数点/斜杠），然后去重并丢弃空关键词；轮次文本用同一套规则归一化，因此标点不影响子串命中。
+2. **逐轮打分**：关键词是轮次文本的子串即命中；长度 ≥2 的词 +2，单字 +1，同一轮命中多个词累加。
+3. **按分数选轮**：按 `(-得分, 轮次下标)` 排序，同分保持原文顺序；`keep_turns` 先占名额且无条件保留，剩下的名额由高分轮次填到 `max_turns`。
+4. **可选带邻居**：`include_neighbors>0` 时把选中轮的前后轮并入，避免问答或指代被拆开；邻居扩展后最终轮数可以超过 `max_turns`。
+5. **按预算拼接**：按轮次升序输出 `[轮次] 说话人：原文`；非 `keep_turns` 的行一旦加上会超过 `max_chars` 就跳过整轮，单轮原文永远不截断，`keep_turns` 不受字符预算限制。返回的 `DialogueSelection` 中 `compressed` 表示选中轮数是否少于总轮数。
+
+核心目的是**抽取式压缩**：只选原文轮次，不摘要、不改写临床事实，并保留 `[轮次]` 编号，保证 `evidence.quote` 仍能逐字回溯原文；宁可少选几轮，也不截断某轮原文。三个调用点分别用不同预算：抽取 24k/40 轮/邻居 1；LLM 校验 16k/40 轮/邻居 1 + evidence `keep_turns`；定向重抽 1200 字符/4 轮/无邻居。
+
+**举个例子**
 
 示例对话（8 轮）：
 
@@ -475,8 +503,6 @@ cjk_chars + ceil(other_chars / 4)
 - `max_turns` 限制的是**打分选轮阶段**；邻居扩展后最终轮数可以超过它。
 - 字符预算在选轮后逐行检查，超预算**跳过整轮**，不截断单轮原文；`keep_turns` 不受预算限制。
 - 匹配是归一化后的字符/子串匹配，不是语义匹配："胸闷" 不会命中 "胸口闷"。
-- 生产参数：抽取 24k/40 轮/邻居 1；校验 16k/40 轮/邻居 1 + evidence `keep_turns`；定向重抽 1200 字符/4 轮/无邻居。
-- 返回 `DialogueSelection`：`text / turns / context_chars / dialogue_chars / total_turns`，`compressed` 表示选中轮数是否少于总轮数。
 
 依据：`context.py:58-135`、`extraction.py:84-121`、`validation/context.py:23-55`、`reextract.py:133-155`。
 
