@@ -305,7 +305,9 @@ class PostgresMemoryStore:
         normalized = normalize_for_match(query or "")
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         version = self._cache_versions.get(scope_id, 0)
-        return (scope_id, digest, self.recall_max_items, version)
+        # 区分全量视图和相关性视图，避免只有标点的 query 与 None 共用缓存。
+        mode = "ranked" if query else "full"
+        return (scope_id, mode, digest, self.recall_max_items, version)
 
     def _cache_get(self, scope_id: str, query: str | None) -> PatientMemory | None:
         if self.cache_ttl_seconds <= 0:
@@ -367,27 +369,8 @@ class PostgresMemoryStore:
                 "evictions": self._cache_evictions,
             }
 
-    def recall(
-        self,
-        scope_id: str | None,
-        *,
-        query: str | None = None,
-    ) -> PatientMemory:
-        if not scope_id:
-            return PatientMemory(scope_id="")
-
-        cached = self._cache_get(scope_id, query)
-        if cached is not None:
-            with self._connection() as conn:
-                self._log_access(
-                    conn,
-                    scope_id,
-                    "system",
-                    "recall",
-                    purpose="cache_hit",
-                )
-            return cached
-
+    def _load_recall_rows(self, scope_id: str):
+        """一次召回只读一次库、记一条访问审计。"""
         with self._connection() as conn:
             self._set_tenant(conn)
             rows = conn.execute(
@@ -432,8 +415,18 @@ class PostgresMemoryStore:
                 "recall",
                 purpose="prompt",
             )
-
         conflicts = [self._conflict_from_row(row) for row in conflict_rows]
+        return rows, case_rows, conflicts
+
+    def _build_memory(
+        self,
+        scope_id: str,
+        rows,
+        case_rows,
+        conflicts: list[MemoryConflict],
+        *,
+        query: str | None,
+    ) -> PatientMemory:
         buckets: dict[str, list[str]] = {
             "allergy": [],
             "diagnosis": [],
@@ -473,7 +466,7 @@ class PostgresMemoryStore:
             if seen_at and (latest is None or seen_at > latest):
                 latest = seen_at
 
-        memory = PatientMemory(
+        return PatientMemory(
             scope_id=scope_id,
             allergies=buckets["allergy"],
             diagnoses=buckets["diagnosis"],
@@ -482,8 +475,90 @@ class PostgresMemoryStore:
             updated_at=_iso(latest),
             case_ids=[case_id for case_id, _ in case_rows],
         )
+
+    def recall(
+        self,
+        scope_id: str | None,
+        *,
+        query: str | None = None,
+    ) -> PatientMemory:
+        if not scope_id:
+            return PatientMemory(scope_id="")
+
+        cached = self._cache_get(scope_id, query)
+        if cached is not None:
+            with self._connection() as conn:
+                self._log_access(
+                    conn,
+                    scope_id,
+                    "system",
+                    "recall",
+                    purpose="cache_hit",
+                )
+            return cached
+
+        rows, case_rows, conflicts = self._load_recall_rows(scope_id)
+        memory = self._build_memory(
+            scope_id,
+            rows,
+            case_rows,
+            conflicts,
+            query=query,
+        )
         self._cache_set(scope_id, query, memory)
         return memory
+
+    def recall_views(
+        self,
+        scope_id: str | None,
+        *,
+        query: str | None = None,
+    ) -> tuple[PatientMemory, PatientMemory]:
+        """返回 (全量记忆, prompt 视图)。
+
+        全量视图不做相关性截断，供规则校验做完整遗漏检查；prompt 视图
+        按 query 排序截断，只用于组装 LLM 上下文。两边共享一次数据库读取。
+        """
+        if not scope_id:
+            empty = PatientMemory(scope_id="")
+            return empty, empty
+
+        full = self._cache_get(scope_id, None)
+        prompt = self._cache_get(scope_id, query) if query else full
+        if full is not None and prompt is not None:
+            with self._connection() as conn:
+                self._log_access(
+                    conn,
+                    scope_id,
+                    "system",
+                    "recall",
+                    purpose="cache_hit",
+                )
+            return full, prompt
+
+        rows, case_rows, conflicts = self._load_recall_rows(scope_id)
+        if full is None:
+            full = self._build_memory(
+                scope_id,
+                rows,
+                case_rows,
+                conflicts,
+                query=None,
+            )
+            self._cache_set(scope_id, None, full)
+        if query:
+            if prompt is None:
+                prompt = self._build_memory(
+                    scope_id,
+                    rows,
+                    case_rows,
+                    conflicts,
+                    query=query,
+                )
+                self._cache_set(scope_id, query, prompt)
+        else:
+            prompt = full
+        return full, prompt
 
     def write(
         self,

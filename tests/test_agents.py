@@ -13,7 +13,11 @@ from med_agent.agents.contracts import (
     ToolSpec,
     ToolStatus,
 )
-from med_agent.agents.coordinators import ExtractionCoordinator, VerificationCoordinator
+from med_agent.agents.coordinators import (
+    ExtractionCoordinator,
+    IntakeCoordinator,
+    VerificationCoordinator,
+)
 from med_agent.agents.deps import AgentDeps
 from med_agent.agents.policy import SupervisorPolicy
 from med_agent.agents.rag_coordinator import GuidelineQACoordinator
@@ -26,6 +30,7 @@ from med_agent.llm import LLMUnavailableError, PromptBudgetError
 from med_agent.rag.retriever import RetrievalResult, get_retriever
 from med_agent.schemas.dialogue import parse_dialogue
 from med_agent.schemas.emr import EMRExtraction
+from med_agent.schemas.memory import PatientMemory
 from med_agent.schemas.rag import GuidelineChunk, RAGAnswer
 from med_agent.schemas.validation import FieldDiff, ValidationReport
 
@@ -221,6 +226,44 @@ def test_extraction_coordinator_calls_injected_tool():
     assert patch["model_label"] == "mock-rule-based"
     assert patch["trace"][0]["node"] == "emr.extract"
     assert "1 条用药" in patch["trace"][0]["detail"]
+
+
+def test_intake_recall_separates_full_and_prompt_views():
+    full = PatientMemory(
+        scope_id="patient-a",
+        allergies=["青霉素"],
+        diagnoses=[f"诊断{i}" for i in range(25)],
+    )
+    prompt = full.model_copy(update={"diagnoses": full.diagnoses[-20:]})
+
+    class Store:
+        def recall_views(self, scope_id, *, query=None):
+            return full, prompt
+
+    deps = _fake_deps(get_memory_store=lambda: Store())
+    patch = IntakeCoordinator(deps).recall_memory("patient-a", "本次对话")
+
+    # 规则校验拿全量，prompt 只拿相关性视图。
+    assert len(patch["memory"].diagnoses) == 25
+    assert "诊断0" in patch["memory"].diagnoses
+    assert "诊断0" not in patch["memory_context"]
+    assert "诊断24" in patch["memory_context"]
+    assert "另有" not in patch["memory_context"]
+    assert "prompt 注入" in patch["trace"][0]["detail"]
+
+
+def test_intake_recall_supports_store_without_views():
+    full = PatientMemory(scope_id="patient-a", diagnoses=["高血压"])
+    prompt = PatientMemory(scope_id="patient-a", diagnoses=["高血压"])
+
+    class Store:
+        def recall(self, scope_id, *, query=None):
+            return full if query is None else prompt
+
+    deps = _fake_deps(get_memory_store=lambda: Store())
+    patch = IntakeCoordinator(deps).recall_memory("patient-a", "本次对话")
+    assert patch["memory"].diagnoses == ["高血压"]
+    assert "高血压" in patch["memory_context"]
 
 
 def test_rag_coordinator_rewrite_falls_back_on_tool_failure():

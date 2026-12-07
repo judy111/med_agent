@@ -96,6 +96,21 @@ class Settings(BaseSettings):
     memory_cache_max_entries: int = 256
     memory_ttl_days: int = 0
     memory_encryption_key_id: str = ""
+
+    # API RBAC：viewer 只读 / doctor 可写与裁决 / admin 含运维指标。
+    # 生产必须开启；key 格式见 security.parse_api_keys。
+    rbac_enabled: bool = False
+    rbac_api_keys: str = ""
+
+    # 记忆运营告警阈值；在 /api/metrics 抓取或 /api/memory/alerts 时评估。
+    memory_alert_enabled: bool = True
+    memory_alert_min_samples: int = 10
+    memory_alert_recall_p95_ms: float = 200.0
+    memory_alert_error_rate: float = 0.05
+    memory_alert_shadow_mismatch_rate: float = 0.05
+    memory_alert_shadow_min_samples: int = 20
+    memory_alert_conflict_backlog: int = 50
+
     max_reextract_rounds: int = 1
     max_reextract_fields: int = 4
     high_risk_confidence_threshold: float = 0.55

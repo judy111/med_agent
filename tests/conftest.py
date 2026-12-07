@@ -27,6 +27,15 @@ def settings():
     return get_settings()
 
 
+@pytest.fixture(autouse=True)
+def _reset_metrics():
+    from med_agent.metrics import reset_metrics
+
+    reset_metrics()
+    yield
+    reset_metrics()
+
+
 @pytest.fixture()
 def sample_dialogue_text(settings) -> str:
     return settings.sample_dialogue_path.read_text(encoding="utf-8")

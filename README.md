@@ -313,7 +313,7 @@ EMBEDDING_API_KEY=internal-placeholder
 
 ### 可选：Postgres 患者记忆
 
-演示默认使用本地 JSON；生产可切换到 Postgres（Phase 1/2）：
+演示默认使用本地 JSON；生产可切换到 Postgres（Phase 1–4）：
 
 ```bash
 uv sync --extra postgres
@@ -338,7 +338,7 @@ MEMORY_CACHE_MAX_ENTRIES=256
 
 `MEMORY_SHADOW_READ=true` 时每次召回同时读 JSON 和 Postgres，只记录差异计数，不输出 PHI；`/api/health` 的 `memory_shadow` 可查看匹配率和字段差异。租户命中 `MEMORY_POSTGRES_READ_TENANTS` 或 `MEMORY_READ_SOURCE=postgres` 时改读 Postgres；回滚可切回 `json` 或 `MEMORY_BACKEND=json`。
 
-相关性召回：过敏史全量注入；诊断/用药按“文本相似 + 新近度 + 类别权重”排序，最多取 `MEMORY_RECALL_MAX_ITEMS` 条。
+相关性召回：召回同时返回两个视图——全量 active 记忆给规则校验（`memory_diagnosis_omitted` / `memory_medication_omitted` 不看截断），按“文本相似 + 新近度 + 类别权重”排序、最多 `MEMORY_RECALL_MAX_ITEMS` 条的视图只用于 LLM prompt；过敏史两个视图都全量。
 
 召回缓存：`PostgresMemoryStore` 使用进程内 LRU 缓存，写回或冲突裁决后按 scope 失效；`MEMORY_CACHE_TTL_SECONDS=0` 可关闭。多 worker 部署时各进程独立缓存，TTL 是跨进程一致性的上限。
 
@@ -371,6 +371,56 @@ uv run pytest tests/test_memory_postgres.py -q
 MEMORY_TEST_DB_URL=postgresql://... uv run pytest tests/test_memory_postgres.py -q
 ```
 
+### 可选：API RBAC
+
+默认 `RBAC_ENABLED=false`，方便本地演示；生产建议开启：
+
+```dotenv
+RBAC_ENABLED=true
+RBAC_API_KEYS=viewer-key:viewer:viewer:1,doctor-key:doctor:doctor:1,admin-key:admin:admin:1
+```
+
+角色层级：
+
+| 角色 | 权限 |
+|---|---|
+| viewer | 指南问答、复核队列、记忆冲突/统计等只读接口 |
+| doctor | viewer + 病历生成、复核批准、记忆冲突裁决 |
+| admin | 全部权限，含 `/api/metrics` 与 `/api/memory/alerts` |
+
+请求头使用 `X-API-Key`；开启 RBAC 但未配置 key 时服务启动失败。前端顶栏可填写 key，仅保存在浏览器 `localStorage`。健康检查和示例数据保持公开。
+
+```bash
+curl -H "X-API-Key: doctor-key" \
+  "http://127.0.0.1:8000/api/memory/stats?patient_id=P-001"
+```
+
+### 指标与告警
+
+```bash
+# Prometheus 文本格式（需 admin）
+curl -H "X-API-Key: admin-key" http://127.0.0.1:8000/api/metrics
+
+# 当前触发的告警（需 admin）
+curl -H "X-API-Key: admin-key" http://127.0.0.1:8000/api/memory/alerts
+```
+
+指标包括 HTTP 请求/延迟、记忆召回/写入次数与延迟、冲突事件、影子读比对、缓存命中，以及按类别/状态的记忆条目数。指标标签只使用固定枚举和路由模板，不写患者 ID 或对话内容。
+
+告警阈值（`MEMORY_ALERT_*`）覆盖召回错误率、召回 p95、影子读差异率、待裁决冲突积压；在 `/api/metrics` 抓取或查询 `/api/memory/alerts` 时即时评估，不启动后台线程。
+
+### 纵向记忆评测
+
+```bash
+# 有 pgserver 时自动启动嵌入式 Postgres，完整评测冲突检出
+uv run python scripts/eval_memory.py --strict
+
+# 只评召回/幂等/跨患者隔离（不检查冲突）
+uv run python scripts/eval_memory.py --backend json
+```
+
+数据集为合成数据：3 名患者、6 次就诊，覆盖跨次累积、过敏否认、诊断否认、停药、重复写入和跨患者隔离。当前结果：召回 P/R/F1 = 1.000/1.000/1.000，冲突检出 3/3，重复写入率 0，跨患者泄漏 0。
+
 ---
 
 ## 验证
@@ -391,14 +441,18 @@ uv run python scripts/test_llm_path.py
 
 # 原有单样本幻觉注入回归
 uv run python scripts/run_eval.py
+
+# 纵向多就诊记忆评测（召回/冲突/幂等/隔离）
+uv run python scripts/eval_memory.py --strict
 ```
 
 当前结果：
 
 ```text
-141 passed
+154 passed
 # Postgres 集成测试使用 pgserver 嵌入式实例，自动建表
 # 测试连接使用非超级用户 med_app，RLS 真正生效
+# 纵向记忆评测：3 患者 / 6 就诊，F1=1.000，冲突 3/3，重复写入 0，泄漏 0
 
 30 条评测：
   字段级 P/R/F1 = 0.990 / 1.000 / 0.995

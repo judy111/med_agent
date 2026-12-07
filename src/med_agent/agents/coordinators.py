@@ -114,25 +114,45 @@ class IntakeCoordinator:
                 ],
             }
 
-        result = tools.recall_memory(self.deps, patient_id, query)
-        if not result.ok or not isinstance(result.output, PatientMemory):
-            logger.warning("患者记忆召回失败，使用空记忆：%s", result.message)
-            memory = PatientMemory(scope_id=patient_id)
+        result = tools.recall_memory_views(self.deps, patient_id, query)
+        memory = PatientMemory(scope_id=patient_id)
+        prompt_memory = memory
+        if (
+            result.ok
+            and isinstance(result.output, tuple)
+            and len(result.output) == 2
+        ):
+            full, prompt_view = result.output
+            if isinstance(full, PatientMemory):
+                memory = full
+            prompt_memory = memory
+            if isinstance(prompt_view, PatientMemory):
+                prompt_memory = prompt_view
         else:
-            memory = result.output
+            logger.warning("患者记忆召回失败，使用空记忆：%s", result.message)
+
+        detail = (
+            f"召回诊断 {len(memory.diagnoses)} / 过敏 {len(memory.allergies)} / "
+            f"用药 {len(memory.medications)}"
+        )
+        if (
+            len(prompt_memory.diagnoses) != len(memory.diagnoses)
+            or len(prompt_memory.medications) != len(memory.medications)
+        ):
+            detail += (
+                f"；prompt 注入诊断 {len(prompt_memory.diagnoses)} / "
+                f"用药 {len(prompt_memory.medications)}"
+            )
         return {
             "memory": memory,
-            "memory_context": memory.to_prompt(
+            "memory_context": prompt_memory.to_prompt(
                 max_items=settings.memory_prompt_max_items
             ),
             "trace": [
                 trace_event(
                     "emr.memory_recall",
                     "hit" if not memory.is_empty else "ok",
-                    (
-                        f"召回诊断 {len(memory.diagnoses)} / 过敏 {len(memory.allergies)} / "
-                        f"用药 {len(memory.medications)}"
-                    ),
+                    detail,
                     started,
                 )
             ],

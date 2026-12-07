@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "description": "纵向多就诊记忆评测：跨次累积、冲突检出、幂等重放与跨患者隔离",
+  "patients": [
+    {
+      "scope_id": "eval-P-001",
+      "visits": [
+        {
+          "case_id": "P001-V1",
+          "extraction": {
+            "past_history": {
+              "conditions": [
+                {"name": "高血压", "present": true, "evidence": [{"quote": "既往高血压病史"}]}
+              ],
+              "medications": [
+                {"name": "阿司匹林", "dose": "100mg", "evidence": [{"quote": "长期服用阿司匹林"}]}
+              ],
+              "allergies": ["青霉素"],
+              "evidence": [{"quote": "既往高血压，长期服用阿司匹林，青霉素过敏"}]
+            }
+          },
+          "expected_after": {
+            "allergies": ["青霉素"],
+            "diagnoses": ["高血压"],
+            "medications": ["阿司匹林"]
+          },
+          "expected_conflicts": []
+        },
+        {
+          "case_id": "P001-V2",
+          "extraction": {
+            "past_history": {
+              "conditions": [
+                {"name": "2型糖尿病", "present": true, "evidence": [{"quote": "新诊断2型糖尿病"}]}
+              ],
+              "medications": [
+                {"name": "美托洛尔", "dose": "47.5mg", "evidence": [{"quote": "加用美托洛尔"}]}
+              ],
+              "allergy_notes": "否认药物过敏",
+              "evidence": [{"quote": "患者否认药物过敏，新诊断2型糖尿病，加用美托洛尔"}]
+            }
+          },
+          "expected_after": {
+            "allergies": ["青霉素"],
+            "diagnoses": ["高血压", "2型糖尿病"],
+            "medications": ["阿司匹林", "美托洛尔"]
+          },
+          "expected_conflicts": [
+            {"category": "allergy", "action": "deny_allergies"}
+          ]
+        },
+        {
+          "case_id": "P001-V3",
+          "extraction": {
+            "past_history": {
+              "conditions": [
+                {
+                  "name": "高血压",
+                  "present": false,
+                  "evidence": [{"quote": "患者否认高血压病史"}]
+                }
+              ],
+              "medications": [
+                {"name": "阿司匹林", "evidence": [{"quote": "已停用阿司匹林"}]}
+              ],
+              "evidence": [{"quote": "患者否认高血压病史，已停用阿司匹林"}]
+            }
+          },
+          "expected_after": {
+            "allergies": ["青霉素"],
+            "diagnoses": ["高血压", "2型糖尿病"],
+            "medications": ["阿司匹林", "美托洛尔"]
+          },
+          "expected_conflicts": [
+            {"category": "diagnosis", "action": "deny_diagnosis"},
+            {"category": "medication", "action": "stop_medication"}
+          ]
+        }
+      ]
+    },
+    {
+      "scope_id": "eval-P-002",
+      "visits": [
+        {
+          "case_id": "P002-V1",
+          "extraction": {
+            "past_history": {
+              "conditions": [
+                {"name": "冠心病", "present": true, "evidence": [{"quote": "冠心病史"}]}
+              ],
+              "medications": [
+                {"name": "阿托伐他汀", "dose": "20mg", "evidence": [{"quote": "服用阿托伐他汀"}]}
+              ],
+              "evidence": [{"quote": "冠心病史，服用阿托伐他汀"}]
+            }
+          },
+          "expected_after": {
+            "allergies": [],
+            "diagnoses": ["冠心病"],
+            "medications": ["阿托伐他汀"]
+          },
+          "expected_conflicts": []
+        },
+        {
+          "case_id": "P002-V2",
+          "extraction": {
+            "past_history": {
+              "conditions": [
+                {"name": "心力衰竭", "present": true, "evidence": [{"quote": "心力衰竭"}]}
+              ],
+              "medications": [
+                {"name": "呋塞米", "dose": "20mg", "evidence": [{"quote": "加用呋塞米"}]}
+              ],
+              "evidence": [{"quote": "心力衰竭，加用呋塞米"}]
+            }
+          },
+          "expected_after": {
+            "allergies": [],
+            "diagnoses": ["冠心病", "心力衰竭"],
+            "medications": ["阿托伐他汀", "呋塞米"]
+          },
+          "expected_conflicts": []
+        }
+      ]
+    },
+    {
+      "scope_id": "eval-P-003",
+      "visits": [
+        {
+          "case_id": "P003-V1",
+          "extraction": {
+            "past_history": {
+              "conditions": [
+                {"name": "慢性肾病", "present": true, "evidence": [{"quote": "慢性肾病病史"}]}
+              ],
+              "medications": [
+                {"name": "碳酸钙", "dose": "0.6g", "evidence": [{"quote": "服用碳酸钙"}]}
+              ],
+              "allergies": ["磺胺类药物"],
+              "evidence": [{"quote": "慢性肾病，服用碳酸钙，磺胺类药物过敏"}]
+            }
+          },
+          "expected_after": {
+            "allergies": ["磺胺类药物"],
+            "diagnoses": ["慢性肾病"],
+            "medications": ["碳酸钙"]
+          },
+          "expected_conflicts": []
+        }
+      ]
+    }
+  ]
+}

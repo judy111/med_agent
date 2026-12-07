@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Protocol, runtime_checkable
 
 from .config import get_settings
+from .metrics import MEMORY_SHADOW_READ_TOTAL
 from .schemas.emr import EMRExtraction
 from .schemas.memory import MemoryConflict, MemoryWriteResult, PatientMemory
 
@@ -46,6 +47,19 @@ class MemoryRepository(Protocol):
         *,
         query: str | None = None,
     ) -> PatientMemory: ...
+
+    def recall_views(
+        self,
+        scope_id: str | None,
+        *,
+        query: str | None = None,
+    ) -> tuple[PatientMemory, PatientMemory]:
+        """返回 (全量记忆, prompt 视图)。
+
+        全量记忆给确定性规则校验，保证遗漏检查看到所有 active 条目；
+        prompt 视图可以按 query 做相关性截断，只用于组装 LLM 上下文。
+        """
+        ...
 
     def write(
         self,
@@ -105,6 +119,17 @@ class MemoryStore:
         except Exception as exc:  # noqa: BLE001 - 记忆损坏不应阻断临床流程
             logger.warning("读取患者记忆失败，返回空记忆：%s", exc)
             return PatientMemory(scope_id=scope_id)
+
+    def recall_views(
+        self,
+        scope_id: str | None,
+        *,
+        query: str | None = None,
+    ) -> tuple[PatientMemory, PatientMemory]:
+        # JSON 后端没有条目时间戳，无法做相关性排序；两个视图相同，
+        # 由 to_prompt(max_items=...) 负责条数裁剪。
+        memory = self.recall(scope_id, query=query)
+        return memory, memory
 
     @staticmethod
     def _clean(values: list[str]) -> list[str]:
@@ -364,11 +389,15 @@ class DualWriteMemoryStore:
                     self.shadow_stats.record_mismatch(diff)
                 else:
                     self.shadow_stats.record_match()
+            MEMORY_SHADOW_READ_TOTAL.inc(
+                {"result": "mismatch" if diff else "match"}
+            )
             if diff:
                 logger.warning("记忆影子读差异：%s", ",".join(sorted(diff)))
         elif self.shadow_read and (primary_error or secondary_error):
             with self._stats_lock:
                 self.shadow_stats.record_error()
+            MEMORY_SHADOW_READ_TOTAL.inc({"result": "error"})
 
         if prefer_secondary:
             if secondary_memory is not None:
@@ -389,6 +418,17 @@ class DualWriteMemoryStore:
         raise RuntimeError("记忆读取失败：两个后端均不可用") from (
             primary_error or secondary_error
         )
+
+    def recall_views(
+        self,
+        scope_id: str | None,
+        *,
+        query: str | None = None,
+    ) -> tuple[PatientMemory, PatientMemory]:
+        # 全量视图用于规则校验；prompt 视图按 query 走读侧后端的相关性召回。
+        full = self.recall(scope_id, query=None)
+        prompt = self.recall(scope_id, query=query) if query else full
+        return full, prompt
 
     def write(
         self,

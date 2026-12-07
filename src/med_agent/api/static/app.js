@@ -9,6 +9,17 @@ const state = {
 };
 
 const $ = (selector) => document.querySelector(selector);
+const API_KEY_STORAGE = "med-agent-api-key";
+
+function apiKey() {
+  return localStorage.getItem(API_KEY_STORAGE) || "";
+}
+
+function authHeaders(headers = {}) {
+  const key = apiKey();
+  if (key) headers["X-API-Key"] = key;
+  return headers;
+}
 
 function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (char) => ({
@@ -129,7 +140,7 @@ function renderMarkdown(markdown) {
 }
 
 async function fetchJSON(url, options = {}) {
-  const headers = { ...(options.headers || {}) };
+  const headers = authHeaders({ ...(options.headers || {}) });
   if (options.body) headers["Content-Type"] = "application/json";
   const response = await fetch(url, { ...options, headers });
   if (!response.ok) {
@@ -559,7 +570,7 @@ async function exportDocx() {
   try {
     const response = await fetch("/api/emr/export", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ record_markdown: markdown, filename: "emr_draft.docx" }),
     });
     if (!response.ok) {
@@ -981,6 +992,14 @@ function initTabs() {
 }
 
 function init() {
+  const keyInput = $("#apiKeyInput");
+  keyInput.value = apiKey();
+  keyInput.addEventListener("change", () => {
+    const value = keyInput.value.trim();
+    if (value) localStorage.setItem(API_KEY_STORAGE, value);
+    else localStorage.removeItem(API_KEY_STORAGE);
+    showToast(value ? "API Key 已保存，仅存于本浏览器" : "API Key 已清除");
+  });
   initTabs();
   $("#dialogueInput").addEventListener("input", updateCharCount);
   $("#loadSampleBtn").addEventListener("click", loadSampleDialogue);

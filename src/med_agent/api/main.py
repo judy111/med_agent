@@ -4,25 +4,41 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from ..alerts import evaluate_memory_alerts
 from ..config import get_settings
 from ..export import markdown_to_docx
 from ..graph.emr_graph import get_emr_graph
 from ..llm import LLMUnavailableError
 from ..memory import get_memory_store
+from ..metrics import (
+    HTTP_REQUEST_LATENCY_MS,
+    HTTP_REQUESTS_TOTAL,
+    MEMORY_CONFLICTS_TOTAL,
+    METRICS,
+    escape_label_value,
+)
 from ..rag.graph import get_rag_graph
 from ..rag.retriever import get_retriever
 from ..review import get_review_queue
+from ..security import (
+    Principal,
+    actor_for,
+    require_role,
+    validate_rbac_settings,
+)
 
 logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -33,6 +49,10 @@ SAMPLE_QUESTIONS = [
     "他汀治疗后 LDL-C 不达标，下一步怎么办？",
     "心力衰竭患者的血压目标是多少？",
 ]
+
+ViewerPrincipal = Annotated[Principal, Depends(require_role("viewer"))]
+DoctorPrincipal = Annotated[Principal, Depends(require_role("doctor"))]
+AdminPrincipal = Annotated[Principal, Depends(require_role("admin"))]
 
 
 class EMRGenerateRequest(BaseModel):
@@ -120,6 +140,7 @@ def _setup_logging() -> None:
 async def lifespan(_: FastAPI):
     _setup_logging()
     settings = get_settings()
+    validate_rbac_settings(settings)
     logger.info("启动心内科 Agent，模型模式：%s", settings.public_info())
     # 预热，避免首个请求承担建图和 BM25 初始化耗时。
     get_emr_graph()
@@ -142,6 +163,37 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+def _route_label(request) -> str:
+    """用路由模板而非真实路径作为标签，避免患者 ID 进入指标。"""
+    route = request.scope.get("route")
+    return getattr(route, "path", None) or "unmatched"
+
+
+@app.middleware("http")
+async def collect_http_metrics(request, call_next):
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception:
+        HTTP_REQUESTS_TOTAL.inc(
+            {
+                "method": request.method,
+                "route": _route_label(request),
+                "status": "500",
+            }
+        )
+        HTTP_REQUEST_LATENCY_MS.observe(
+            (time.perf_counter() - started) * 1000,
+            {"method": request.method, "route": _route_label(request)},
+        )
+        raise
+    labels = {"method": request.method, "route": _route_label(request)}
+    HTTP_REQUESTS_TOTAL.inc({**labels, "status": str(response.status_code)})
+    HTTP_REQUEST_LATENCY_MS.observe((time.perf_counter() - started) * 1000, labels)
+    return response
+
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
@@ -191,7 +243,10 @@ def guidelines():
 
 
 @app.post("/api/emr/generate", response_model=EMRGenerateResponse)
-def generate_emr(request: EMRGenerateRequest):
+def generate_emr(
+    request: EMRGenerateRequest,
+    _principal: DoctorPrincipal,
+):
     settings = get_settings()
     if len(request.dialogue) > settings.max_dialogue_chars:
         raise HTTPException(
@@ -250,7 +305,10 @@ def generate_emr(request: EMRGenerateRequest):
 
 
 @app.post("/api/emr/export")
-def export_emr(request: EMRExportRequest):
+def export_emr(
+    request: EMRExportRequest,
+    _principal: ViewerPrincipal,
+):
     if len(request.record_markdown) > 100_000:
         raise HTTPException(status_code=413, detail="病历文本过长。")
     buffer = markdown_to_docx(request.record_markdown)
@@ -265,21 +323,35 @@ def export_emr(request: EMRExportRequest):
 
 
 @app.get("/api/review/queue")
-def review_queue(limit: int = 50):
+def review_queue(
+    _principal: ViewerPrincipal,
+    limit: int = 50,
+):
     items = [item.model_dump(mode="json") for item in get_review_queue().list(limit=limit)]
     return {"items": items, "pending": sum(1 for item in items if item["status"] == "pending")}
 
 
 @app.post("/api/review/{item_id}/resolve")
-def resolve_review(item_id: str, request: ReviewResolveRequest):
+def resolve_review(
+    item_id: str,
+    request: ReviewResolveRequest,
+    principal: DoctorPrincipal,
+):
     item = get_review_queue().resolve(item_id, request.decision)
     if item is None:
         raise HTTPException(status_code=404, detail="复核队列条目不存在")
     memory_result = None
     if request.decision == "approved" and item.patient_scope and item.extraction:
         memory_result = get_memory_store().write_from_dict(
-            item.patient_scope, item.extraction, item.case_id
+            item.patient_scope,
+            item.extraction,
+            item.case_id,
+            actor=actor_for(principal),
+            source_type="doctor_approved",
         ).model_dump(mode="json")
+        conflicts = memory_result.get("conflicts") or []
+        if conflicts:
+            MEMORY_CONFLICTS_TOTAL.inc({"action": "created"}, len(conflicts))
     return {
         "item": item.model_dump(mode="json"),
         "memory_write": memory_result,
@@ -289,6 +361,7 @@ def resolve_review(item_id: str, request: ReviewResolveRequest):
 @app.get("/api/memory/conflicts")
 def list_memory_conflicts(
     patient_id: str,
+    _principal: ViewerPrincipal,
     status: Literal["pending", "approved", "rejected"] = "pending",
 ):
     store = get_memory_store()
@@ -302,7 +375,10 @@ def list_memory_conflicts(
 
 
 @app.get("/api/memory/stats")
-def memory_stats(patient_id: str | None = None):
+def memory_stats(
+    _principal: ViewerPrincipal,
+    patient_id: str | None = None,
+):
     store = get_memory_store()
     stats = getattr(store, "stats", None)
     return {
@@ -316,6 +392,7 @@ def memory_stats(patient_id: str | None = None):
 def resolve_memory_conflict(
     conflict_id: str,
     request: MemoryConflictResolveRequest,
+    principal: DoctorPrincipal,
 ):
     store = get_memory_store()
     resolver = getattr(store, "resolve_conflict", None)
@@ -324,15 +401,111 @@ def resolve_memory_conflict(
     conflict = resolver(
         conflict_id,
         decision=request.decision,
-        actor=request.actor,
+        actor=actor_for(principal, request.actor),
     )
     if conflict is None:
         raise HTTPException(status_code=404, detail="记忆冲突不存在")
+    MEMORY_CONFLICTS_TOTAL.inc({"action": request.decision})
     return {"conflict": conflict.model_dump(mode="json")}
 
 
+@app.get("/api/memory/alerts")
+def memory_alerts(
+    _principal: AdminPrincipal,
+):
+    alerts = evaluate_memory_alerts(get_memory_store(), get_settings())
+    return {
+        "evaluated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "alerts": [alert.as_dict() for alert in alerts],
+    }
+
+
+def _memory_stats_prometheus(store) -> str:
+    stats_fn = getattr(store, "stats", None)
+    if stats_fn is None:
+        return ""
+    try:
+        stats = stats_fn(None) or {}
+    except Exception:  # noqa: BLE001 - 指标采集失败不应影响抓取
+        return (
+            "# HELP med_agent_memory_stats_error 记忆统计采集失败\n"
+            "# TYPE med_agent_memory_stats_error gauge\n"
+            "med_agent_memory_stats_error 1\n"
+        )
+    lines = [
+        "# HELP med_agent_memory_items 记忆条目数（按类别和状态）",
+        "# TYPE med_agent_memory_items gauge",
+    ]
+    for category, statuses in sorted((stats.get("items") or {}).items()):
+        for status, count in sorted(statuses.items()):
+            lines.append(
+                "med_agent_memory_items"
+                f'{{category="{escape_label_value(category)}",'
+                f'status="{escape_label_value(status)}"}} {int(count)}'
+            )
+    lines.extend(
+        [
+            "# HELP med_agent_memory_conflicts 记忆冲突数（按状态）",
+            "# TYPE med_agent_memory_conflicts gauge",
+        ]
+    )
+    for status, count in sorted((stats.get("conflicts") or {}).items()):
+        lines.append(
+            "med_agent_memory_conflicts"
+            f'{{status="{escape_label_value(status)}"}} {int(count)}'
+        )
+    lines.extend(
+        [
+            "# HELP med_agent_memory_cases 记忆 case 数",
+            "# TYPE med_agent_memory_cases gauge",
+            f"med_agent_memory_cases {int(stats.get('cases') or 0)}",
+            "# HELP med_agent_memory_access_log 记忆访问审计条数",
+            "# TYPE med_agent_memory_access_log gauge",
+            f"med_agent_memory_access_log {int(stats.get('access_log') or 0)}",
+            "# HELP med_agent_memory_cache 召回缓存统计",
+            "# TYPE med_agent_memory_cache gauge",
+        ]
+    )
+    cache = stats.get("cache") or {}
+    for field in ("hits", "misses", "evictions", "entries"):
+        lines.append(
+            f'med_agent_memory_cache{{field="{field}"}} {int(cache.get(field) or 0)}'
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _alerts_prometheus(store) -> str:
+    alerts = evaluate_memory_alerts(store, get_settings())
+    counts = {"warning": 0, "critical": 0}
+    for alert in alerts:
+        counts[alert.severity] += 1
+    return (
+        "# HELP med_agent_memory_alerts_active 当前触发的记忆告警数\n"
+        "# TYPE med_agent_memory_alerts_active gauge\n"
+        f'med_agent_memory_alerts_active{{severity="warning"}} {counts["warning"]}\n'
+        f'med_agent_memory_alerts_active{{severity="critical"}} {counts["critical"]}\n'
+    )
+
+
+@app.get("/api/metrics", include_in_schema=False)
+def prometheus_metrics(
+    _principal: AdminPrincipal,
+):
+    store = get_memory_store()
+    body = METRICS.render_prometheus()
+    body += _memory_stats_prometheus(store)
+    body += _alerts_prometheus(store)
+    return PlainTextResponse(
+        body,
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
 @app.post("/api/guidelines/query", response_model=RAGQueryResponse)
-def query_guidelines(request: RAGQueryRequest):
+def query_guidelines(
+    request: RAGQueryRequest,
+    _principal: ViewerPrincipal,
+):
     settings = get_settings()
     patient_context = ""
     if request.patient_id and settings.memory_enabled:

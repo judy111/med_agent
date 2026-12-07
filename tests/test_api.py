@@ -11,6 +11,7 @@ def test_index_contains_conflict_panel():
     assert 'data-tab="conflicts"' in html
     assert 'id="conflictList"' in html
     assert "患者记忆冲突" in html
+    assert 'id="apiKeyInput"' in html
 
 
 def test_health_and_samples():

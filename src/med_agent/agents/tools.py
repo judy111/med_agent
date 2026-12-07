@@ -11,6 +11,13 @@ from collections.abc import Callable
 from typing import Any
 
 from ..llm import LLMUnavailableError, PromptBudgetError
+from ..metrics import (
+    MEMORY_CONFLICTS_TOTAL,
+    MEMORY_RECALL_LATENCY_MS,
+    MEMORY_RECALL_TOTAL,
+    MEMORY_WRITE_LATENCY_MS,
+    MEMORY_WRITE_TOTAL,
+)
 from ..review_evidence import collect_review_evidence
 from .contracts import (
     AgentMetrics,
@@ -178,15 +185,56 @@ def render_record(deps: AgentDeps, extraction: Any) -> ToolResult:
     return invoke("record.render", lambda: deps.render_emr(extraction))
 
 
+def _instrumented_recall(
+    backend: str,
+    action: Callable[[], Any],
+) -> ToolResult:
+    started = time.perf_counter()
+    try:
+        result = invoke("memory.recall", action)
+    except Exception:
+        MEMORY_RECALL_TOTAL.inc({"backend": backend, "outcome": "error"})
+        raise
+    finally:
+        MEMORY_RECALL_LATENCY_MS.observe(
+            (time.perf_counter() - started) * 1000,
+            {"backend": backend},
+        )
+    MEMORY_RECALL_TOTAL.inc(
+        {"backend": backend, "outcome": "ok" if result.ok else "error"}
+    )
+    return result
+
+
 def recall_memory(
     deps: AgentDeps,
     patient_id: str,
     query: str | None = None,
 ) -> ToolResult:
-    return invoke(
-        "memory.recall",
+    return _instrumented_recall(
+        deps.settings.memory_backend,
         lambda: deps.get_memory_store().recall(patient_id, query=query),
     )
+
+
+def recall_memory_views(
+    deps: AgentDeps,
+    patient_id: str,
+    query: str | None = None,
+) -> ToolResult:
+    """一次召回同时返回全量记忆和 prompt 视图。"""
+
+    def action():
+        store = deps.get_memory_store()
+        views = getattr(store, "recall_views", None)
+        if callable(views):
+            return views(patient_id, query=query)
+        # 兼容没有 recall_views 的测试假实现。
+        full = store.recall(patient_id)
+        prompt = store.recall(patient_id, query=query) if query else full
+        return full, prompt
+
+    return _instrumented_recall(deps.settings.memory_backend, action)
 
 
 def write_memory(
@@ -195,10 +243,28 @@ def write_memory(
     extraction: Any,
     case_id: str | None,
 ) -> ToolResult:
-    return invoke(
-        "memory.write",
-        lambda: deps.get_memory_store().write(patient_id, extraction, case_id),
+    backend = deps.settings.memory_backend
+    started = time.perf_counter()
+    try:
+        result = invoke(
+            "memory.write",
+            lambda: deps.get_memory_store().write(patient_id, extraction, case_id),
+        )
+    except Exception:
+        MEMORY_WRITE_TOTAL.inc({"backend": backend, "outcome": "error"})
+        raise
+    finally:
+        MEMORY_WRITE_LATENCY_MS.observe(
+            (time.perf_counter() - started) * 1000,
+            {"backend": backend},
+        )
+    MEMORY_WRITE_TOTAL.inc(
+        {"backend": backend, "outcome": "ok" if result.ok else "error"}
     )
+    conflicts = getattr(result.output, "conflicts", None) or []
+    if conflicts:
+        MEMORY_CONFLICTS_TOTAL.inc({"action": "created"}, len(conflicts))
+    return result
 
 
 def review_evidence(

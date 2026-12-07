@@ -10,10 +10,10 @@
 | 阶段 | 状态 | 说明 |
 |---|---|---|
 | Phase 0：接口与合同 | ✅ 2026-12-03 | `MemoryRepository` 协议、`InMemoryMemoryStore`、`MemoryItem/MemoryConflict` 模型、`MEMORY_BACKEND` 配置；合同测试 |
-| Phase 1：Postgres + 双写 | ✅ 2026-12-03 | `PostgresMemoryStore`、`DualWriteMemoryStore`、连接池、`scripts/migrate_memory.py`、`001_memory.sql`；集成测试用 `pgserver` + 非超级用户 `med_app` 实跑，验证 RLS 跨租户隔离；当前全量 141 passed；迁移 CLI 双跑验证幂等 |
+| Phase 1：Postgres + 双写 | ✅ 2026-12-03 | `PostgresMemoryStore`、`DualWriteMemoryStore`、连接池、`scripts/migrate_memory.py`、`001_memory.sql`；集成测试用 `pgserver` + 非超级用户 `med_app` 实跑，验证 RLS 跨租户隔离；当前全量 154 passed；迁移 CLI 双跑验证幂等 |
 | Phase 2：影子读与灰度 | ✅ 2026-12-03 | `DualWriteMemoryStore` 同时读 JSON/Postgres，比对诊断/过敏/用药/case 集合差异（只记计数，不暴露 PHI）；`MEMORY_SHADOW_READ`、`MEMORY_READ_SOURCE`、`MEMORY_POSTGRES_READ_TENANTS` 支持全局/按租户切读；Postgres 读失败回退 JSON；`/api/health` 暴露 shadow stats；回滚可切 `MEMORY_BACKEND=json` 或 `MEMORY_READ_SOURCE=json` |
 | Phase 3：合并与冲突 | ✅ 2026-12-03 | 过敏否认 / 诊断否认 / 停药冲突检测；`memory_conflict` 持久化；召回注入待确认冲突；`resolve_conflict` 事务裁决；`/api/memory/conflicts`；前端“记忆冲突”Tab 与复核队列联动；写/裁决审计。遗留：复核队列仍在 JSON，批准与记忆写入未同事务 |
-| Phase 4：检索与运营 | 🟡 部分完成 | 查询相关性召回（过敏全量；诊断/用药按 0.45 相似 + 0.35 新近 + 0.20 类别排序，`MEMORY_RECALL_MAX_ITEMS` 截断）；进程内 LRU 召回缓存（版本失效，`MEMORY_CACHE_TTL_SECONDS`/`MEMORY_CACHE_MAX_ENTRIES`）；`/api/memory/stats` 含缓存命中/未命中；`scripts/purge_memory.py` 按 TTL 清理访问日志。待做：RBAC、指标聚合/告警 |
+| Phase 4：检索与运营 | ✅ 2026-12-04 | 召回返回全量与 prompt 双视图（全量给规则校验做遗漏检查；诊断/用药按 0.45 相似 + 0.35 新近 + 0.20 类别排序、`MEMORY_RECALL_MAX_ITEMS` 截断的视图只用于 LLM prompt；过敏两视图均全量）；进程内 LRU 召回缓存（版本失效，`MEMORY_CACHE_TTL_SECONDS`/`MEMORY_CACHE_MAX_ENTRIES`）；`/api/memory/stats` 含缓存命中/未命中；`scripts/purge_memory.py` 按 TTL 清理访问日志；RBAC（viewer/doctor/admin，`X-API-Key`）；`/api/metrics` Prometheus 导出与 `MEMORY_ALERT_*` 告警；`scripts/eval_memory.py` 纵向患者评测（P/R、冲突检出、幂等、隔离）。缓存未引入 Redis，单节点用进程内 LRU，多实例部署再替换 |
 
 ---
 
@@ -410,8 +410,12 @@ score = 0.45 * similarity(query, item)
 
 ### Phase 4：相关性召回与运营（持续）
 
-- 相关性召回、Redis 缓存、TTL、RBAC、监控告警。
-- 纵向患者评测集：多次就诊的记忆 P/R、冲突检出率、医生覆盖率。
+- ✅ 相关性召回：召回同时返回全量记忆与 prompt 视图；全量给规则校验，诊断/用药按相似度 + 新近度 + 类别权重排序截断的视图只注入 LLM prompt；过敏两视图均全量。
+- ✅ 缓存：进程内 LRU（版本失效 + TTL）。未引入 Redis：当前单节点部署足够；多实例时再替换为共享缓存。
+- ✅ TTL：访问审计日志按 `MEMORY_TTL_DAYS` 清理；临床记忆不自动删除，必须走医生裁决。
+- ✅ RBAC：viewer / doctor / admin 三级，`X-API-Key` 认证；开启后未配置 key 启动失败。
+- ✅ 指标聚合/告警：`/api/metrics` Prometheus 文本导出；召回错误率/p95、影子读差异率、冲突积压阈值告警；`/api/memory/alerts` 查看当前告警。
+- ✅ 纵向患者评测集：`scripts/eval_memory.py` 覆盖 3 患者/6 就诊，输出记忆 P/R/F1、冲突检出率、医生可见覆盖率、重复写入率、跨患者泄漏。
 
 > 工期为单人估算，仅用于排期参考。
 

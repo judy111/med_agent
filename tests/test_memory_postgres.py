@@ -275,6 +275,44 @@ def test_recall_ranks_by_query_and_keeps_allergies(memory_stores):
     assert set(memory.allergies) == {"青霉素", "头孢"}
 
 
+def test_recall_views_keep_full_memory_and_ranked_prompt(memory_stores):
+    from med_agent.schemas.memory import PatientMemory
+
+    store = memory_stores(recall_max_items=2)
+    store.import_legacy(
+        "patient-views",
+        PatientMemory(
+            scope_id="patient-views",
+            allergies=["青霉素", "头孢"],
+            diagnoses=["高血压", "糖尿病", "冠心病"],
+            medications=["阿司匹林", "二甲双胍"],
+            updated_at="2026-01-01T10:00:00+08:00",
+        ),
+    )
+
+    full, prompt = store.recall_views(
+        "patient-views",
+        query="糖尿病患者的血糖控制",
+    )
+
+    # 全量视图给规则校验，不能丢条目。
+    assert set(full.diagnoses) == {"高血压", "糖尿病", "冠心病"}
+    assert set(full.medications) == {"阿司匹林", "二甲双胍"}
+    assert set(full.allergies) == {"青霉素", "头孢"}
+    # prompt 视图按相关性截断，但过敏仍全量。
+    assert len(prompt.diagnoses) == 2
+    assert "糖尿病" in prompt.diagnoses
+    assert set(prompt.allergies) == {"青霉素", "头孢"}
+
+    # 第二次调用命中缓存，两个视图保持一致。
+    full_again, prompt_again = store.recall_views(
+        "patient-views",
+        query="糖尿病患者的血糖控制",
+    )
+    assert full_again.diagnoses == full.diagnoses
+    assert prompt_again.diagnoses == prompt.diagnoses
+
+
 def test_postgres_stats(memory_stores, sample_extraction):
     store = memory_stores()
     store.write("patient-a", sample_extraction, "case-1")
