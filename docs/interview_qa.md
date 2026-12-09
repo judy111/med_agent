@@ -17,13 +17,31 @@
 2. **做法**：固定流程而不是自由 Agent。抽取只输出有原文 evidence 的字段，并给每个字段置信度；校验层先用确定性规则核对，再用独立 LLM 校验 Agent 做语义核对；编排层按风险分级——高风险字段直接人工，低风险字段才允许定向重抽一次。
 3. **RAG**：指南按章节切块，保留推荐等级/证据级别，默认只检索最新版本；BM25 + 可选向量 RRF 融合；检索置信度不足就拒答并展示候选片段，不拿模型内部知识补答案。
 4. **记忆**：按 patient_id 隔离，既往过敏/诊断只作为"历史约束"参与冲突检查，不作为本次事实来源；只有自动校验通过并定稿才写回。
-5. **结果**：154 个测试通过（含 pgserver 嵌入式 Postgres 集成测试、非超级用户 RLS、记忆冲突裁决）；30 条合成对话字段级 P/R/F1 ≈ 0.99/1.00/0.995（mock 上限参考）；伪造药物/错误剂量/伪造过敏拦截率 30/30。
+5. **结果**：154 个测试通过（含 pgserver 嵌入式 Postgres 集成测试、非超级用户 RLS、记忆冲突裁决）；30 条合成对话字段级 P/R/F1 = 0.990/1.000/0.995（mock 上限参考），伪造药物/错误剂量/伪造过敏拦截 30/30 × 3；纵向记忆评测召回 F1=1.000、冲突 3/3、重复写入 0、跨患者泄漏 0；LLM 调用链用本地假 OpenAI 服务回归，无需真实 Key。
 
 ### 0.3 面试官最想听到的三个词
 
 - **可审计**：每个字段有 evidence quote + turn，指南回答有 `[n]` 引用。
 - **有边界**：高风险不自动修复，人工复核是强制终态出口。
 - **可降级**：工具失败不吞掉，检索低置信度拒答，模型不可用有明确状态码。
+
+### 0.4 功能全景（被问"这个智能体有哪些功能"时怎么答）
+
+**一句话：它不是一个自由对话的医疗 Chatbot，而是"输入医患对话 → 输出可审核病历草稿 + 带引用指南答案"的受控工作流智能体。**
+
+| 能力线 | 具体功能 |
+|---|---|
+| 病历生成 | 对话解析 → 结构化抽取 8 个章节 → ICD-10 术语映射 → 模板渲染 → 医生编辑 → 导出 DOCX |
+| 校验与差异报告 | 确定性规则 + 药物相互作用工具 + 独立 LLM 校验 Agent，输出字段级差异报告（severity / type / suggestion / high_risk） |
+| 条件编排 | 按差异报告路由：通过 / 定向重抽（≤1 轮、≤4 字段、只注入相关原文）/ 人工复核 |
+| 人工复核 | 高风险、重抽失败、工具不可用、记忆冲突入队；医生批准后才写回患者记忆 |
+| 指南 RAG | 章节切块、保留推荐等级/证据级别、最新版本过滤、BM25+向量 RRF、低置信度拒答、强制引用、患者背景适用性判断 |
+| 患者记忆 | 按 patient_id 隔离；召回既往过敏/诊断/用药作历史约束；定稿/批准后写回；过敏/诊断否认/停药冲突检测与裁决 |
+| 工程与运维 | RBAC、Prometheus 指标、告警、健康检查、迁移/清理脚本、离线 mock、全链路 trace |
+
+**明确不做**：不生成初步诊断/处理意见；不自动改写药物/过敏/手术等高风险字段；不自动裁决记忆冲突；检索低置信度不硬答；所有输出都是草稿，医生终审。
+
+依据：`README.md:73-225`、`graph/emr_graph.py:188-229`。
 
 ---
 
@@ -148,6 +166,38 @@ if report.high_risk_unsupported:
 
 依据：`src/med_agent/llm.py:125-158`、`extraction.py:124-132`。
 
+### Q10.1 `EMRExtraction` 的 JSON 形式长什么样？
+
+**一句话：8 个病历章节 + 一张字段路径→置信度表；每个章节都带 `evidence: [{quote, turn}]`，缺失信息为 `null` / `[]`。**
+
+```json
+{
+  "patient":         { "sex": "男", "age": "58岁", "evidence": [{"quote": "...", "turn": 2}] },
+  "chief_complaint": { "text": "头晕、头胀6个月", "duration": "6个月", "evidence": [...] },
+  "present_illness": { "summary": "...", "symptoms": ["头晕"], "aggravating_factors": ["劳累"],
+                       "relieving_factors": ["休息"], "treatment_history": null, "evidence": [...] },
+  "past_history": {
+    "conditions":  [{"name": "高血压", "present": true, "duration": "10年", "detail": "...", "evidence": [...]}],
+    "medications": [{"name": "氨氯地平", "dose": "5mg", "frequency": "qd", "route": "口服", "evidence": [...]}],
+    "surgeries": [], "surgery_notes": "否认手术史",
+    "allergies": [], "allergy_notes": "否认药物过敏", "evidence": [...]
+  },
+  "personal_history": { "smoking": "...", "alcohol": "...", "evidence": [...] },
+  "family_history":   { "items": [{"relation": "父亲", "condition": "高血压", "evidence": [...]}] },
+  "physical_exam":    { "findings": [{"name": "血压", "value": "156/94", "unit": "mmHg", "evidence": [...]}] },
+  "auxiliary_exams":  { "items": [{"name": "心电图", "date": "上个月", "result": "窦性心律", "evidence": [...]}] },
+  "confidence": { "past_history.medications[0].dose": 0.92 }
+}
+```
+
+- `Condition.present=false` 表示明确否认（"没有糖尿病"），不是缺失；这是否定校验的输入。
+- 药物拆成 name / dose / frequency / route / duration，任何一项缺失为 `null`，避免"药名对但剂量错"被当成整体正确。
+- `confidence` 的 key 与结构路径对应；Pydantic 会把值截断到 [0,1]。
+- `StrictModel` 对 LLM 输出做容错：null 还原为空、单对象包成列表、未知字段忽略；不规范输出不会让整单失败。
+- 完整样例：`src/med_agent/data/eval/gold/htn_01.json`。
+
+依据：`schemas/emr.py:16-213`、`data/eval/gold/htn_01.json`。
+
 ### Q11. 内网模型不支持 Function Calling 怎么办？
 
 **一句话：自动回退到"严格 JSON Prompt + Pydantic 校验"，不依赖供应商特性。**
@@ -242,6 +292,40 @@ if report.high_risk_unsupported:
 - 规则层可单测、可解释；LLM 层有随机性，不能作为唯一防线。
 
 依据：`validation/engine.py:25-106`、`README.md:86-104`。
+
+### Q16.1 `validate_rules` 具体做哪些检查？
+
+**一句话：用确定性代码核对"病历里的每一条事实能否在原始对话中找到依据"，并把药物相互作用和患者记忆硬约束一起合并进差异报告。**
+
+执行流程（`coordinators.py:316`）：
+
+1. `tools.validate_rules(dialogue, extraction, record_markdown, memory)` 跑规则引擎；
+2. `tools.check_drug_interactions(medications)` 跑 DDI，命中 critical/major 合并为 issue；
+3. DDI 工具 `timeout / error / invalid_response` → 生成 major 的 `tool_unavailable`（检查未完成），转人工；
+4. 合并成一份 `ValidationReport`，带 `checked_rules` 和 critical/major/minor 计数。
+
+规则清单（`validation/engine.py:85`）：
+
+| 规则 | 检查内容 |
+|---|---|
+| `evidence.traceability` | 每个 `evidence.quote` 能否在原文中逐字找到 |
+| `structure.required_sections` | 病历 7 个段落是否齐全 |
+| `structure.required_fields` | 主诉、现病史是否为空；查体为空提示补充 |
+| `condition.negation` | 阳性诊断原文没提 / 只有否定表述（critical 否定反转）；否认诊断但原文有肯定提及 |
+| `drug.presence` / `drug.dose_frequency_route` | 药名、剂量、频次、途径能否回溯原文；支持品牌名→通用名 |
+| `drug.record_scan` | 独立扫描最终病历文本，抓模板默认值/人工编辑引入的新药 |
+| `allergy.presence` | 过敏原在原文找不到 → critical |
+| `numeric.presence` | 查体数值、辅助检查数字能否回溯原文 |
+| `confidence.low` | 低于阈值；高风险字段 major，非高风险 info |
+| `memory.constraints` | 既往过敏未体现 major；既往过敏与本次用药同类 critical；既往诊断/用药未记录 info |
+
+设计要点：
+
+- **校验的是最终病历文本，不只是抽取 JSON**，所以能发现模板默认值和人工编辑引入的问题。
+- **规则问题优先**：LLM 校验只补充新问题，同字段同类型不覆盖规则结论（`merge_llm_validation`，`validation/engine.py:421`）。
+- **失败语义分明**：规则引擎失败抛错（不可跳过）；DDI 失败是"检查未完成"（转人工），不是"没问题"。
+
+依据：`coordinators.py:310-390`、`validation/engine.py:81-105,421-459`。
 
 ### Q17. 差异报告（diff report）长什么样？编排层怎么用？
 
@@ -811,6 +895,30 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 依据：`tools/icd10.py`、`README.md:121-128`。
 
+### Q47.1 `normalize_terms` 节点是什么？它做哪层归一化？
+
+**一句话：它是抽取与草稿渲染之间的 ICD-10 术语标准化节点，把阳性诊断名映射为标准名 + 编码；失败降级为"待人工编码"，不阻断病历。**
+
+- 位置：`extract → normalize_terms → build_draft`，重抽后也会回到这里（`graph/emr_graph.py:124,195-208`）。
+- 输入：`past_history.conditions` 中 `present=true` 的诊断；明确否认的诊断不参与编码。
+- 输出：`term_mappings`（term / standard_name / code / status / confidence / note），不修改抽取对象本身。
+
+归一化算法（`tools/icd10.py`）：
+
+1. 启动时读取 `data/icd10_cardiovascular.yaml`，把标准名和所有别名经 `normalize_for_match` 后建索引；
+2. 查询时同样归一化：全角转半角、中文数字/单位归一、去掉数字与单位间空格、频次/途径规范化、转小写、只保留数字/字母/汉字/`/`/`.`；
+3. 先精确匹配别名 → `mapped`，confidence=1.0；
+4. 未命中则用 `SequenceMatcher` 模糊匹配（只比较长度差 ≤4 的别名），最高相似度 ≥0.86 → `mapped`，confidence=0.86；
+5. 仍不达标 → `needs_manual_coding`，confidence 记录最高相似度。
+
+示例：血压高/高血压病 → 原发性高血压 I10；心梗 → 急性心肌梗死 I21.9；房颤 → 心房颤动 I48；心衰 → 心力衰竭 I50.9。
+
+失败分支：无阳性诊断 → `empty`；词表损坏/超时/返回格式非法 → 为每个术语生成 `needs_manual_coding` 占位，trace 记录工具状态，病历流程继续。
+
+注意别和另外几套归一化混淆：`normalize_dose` / `frequency_canonical` 用于评测比对，`LEXICON.resolve` 用于药物品牌名→通用名，`normalize_for_match` 是通用紧凑匹配。
+
+依据：`graph/emr_graph.py:124,195-208`、`coordinators.py:210-277`、`tools/icd10.py`、`validation/numeric.py:167-184`。
+
 ### Q48. mock 模式是什么？为什么要有？生产怎么关？
 
 **一句话：无 Key 时的离线演示/测试模式，用预置结果和关键词规则，不调用任何外部模型。**
@@ -894,6 +1002,22 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 依据：`docs/eval.md`、`scripts/run_extraction_eval.py`。
 
+### Q54.1 字段级 P/R/F1 具体怎么算？为什么不用整份病历匹配？
+
+**一句话：把每份抽取拍平成原子事实集合，按集合算 TP/FP/FN，再跨样本汇总成 micro P/R/F1。**
+
+- 原子事实示例：`symptom:胸闷`、`condition_neg:糖尿病`、`med:阿司匹林`、`med_dose:阿司匹林:100mg`、`allergy:青霉素`、`vital:血压:156/94`。
+- 单条对话：`TP = pred ∩ gold`，`FP = pred - gold`（多抽/幻觉），`FN = gold - pred`（漏抽）。
+- 30 条对话累加 TP/FP/FN 后计算：`P = TP/(TP+FP)`，`R = TP/(TP+FN)`，`F1 = 2PR/(P+R)`。这是 micro 平均。
+- 当前 mock 输出：gold 95 条、pred 96 条 → TP=95、FP=1、FN=0 → P=0.990、R=1.000、F1=0.995。
+- 代码还会按类别拆开输出；例如 `symptom` 召回 0.820、`condition_pos` 精确率 0.829，能直接定位弱项。
+
+为什么不整份病历判对错：整份匹配太粗，错一个剂量整份就判错，无法定位问题；字段级能区分"药名对但剂量错"或"否定没识别"，也对应产品的 evidence/confidence 设计。
+
+注意：比对是归一化后的精确集合匹配（药名走词典归一、剂量/频次规范化），不做语义相似度判分，所以同义但未归一化的表述会计为错误，口径偏保守。
+
+依据：`scripts/run_extraction_eval.py:53-98,187-217`、`docs/eval.md`。
+
 ### Q55. 为什么 mock 指标接近满分不可信？
 
 **一句话：mock 抽取器和模板对话共享词汇，测的是"规则与模板的匹配度"，不是临床泛化能力。**
@@ -975,6 +1099,18 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 4. 异步队列、限流、缓存、可观测性（trace/metrics）。
 5. 指南入库流水线：OCR、版本管理、解析质量抽检。
 6. 模型网关：多模型路由、超时/重试/降级、成本控制。
+
+### Q62.1 用"生产级 Agent"的语言，怎么总结评测与工程质量？
+
+**一句话：把"跑过分"升级成可回归、可观测、可灰度、可回滚的质量与可靠性体系。**
+
+- **质量评测（Eval-as-Code）**：30 条合成心血管对话基准（6 场景 × 5 变体，含口语否定/品牌药名/家属称谓挑战集），输出字段级 P/R/F1、clean 误报率、伪造药物/剂量/过敏注入拦截率（0.990/1.000/0.995、误报 0/30、拦截 90/90）；纵向记忆评测覆盖召回、冲突检出、幂等、跨患者隔离（F1=1.000、冲突 3/3、重复写入 0、泄漏 0）；本地假 OpenAI 兼容服务回归完整 LLM 调用链，无需真实 Key。
+
+- **工程可靠性**：154 项 pytest 全绿，覆盖 API、状态机、工具失败分支、安全与数据库集成（pgserver 嵌入式 PostgreSQL + 非超级用户验证 RLS）；工具统一 `ToolResult` 状态机与超时控制；LLM 调用前 token 预算校验，长对话抽取式压缩且证据轮次无条件保留；离线 mock 与 `ALLOW_MOCK_FALLBACK=false` 生产开关；迁移幂等，双写 → 影子读比对 → 按租户灰度切读，配置级回滚。
+
+边界：项目没有接 CI，所以表述用"可重复回归 / 可作为发布前门禁"，不要说"CI 自动门禁"；评测集是合成数据，不要说成临床验证。
+
+依据：`README.md:426-465`、`scripts/eval_memory.py`、`scripts/test_llm_path.py`、`docs/memory_production_plan.md`。
 
 ---
 
@@ -1073,6 +1209,8 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 | hard 子集 P/R/F1 | 0.948 / 0.779 / 0.855 |
 | clean 误报 | 0/30 |
 | 伪造药物/剂量/过敏拦截 | 30/30 × 3 |
+| 字段级 TP/FP/FN（mock） | 95 / 1 / 0 |
+| 纵向记忆评测 | 3 患者 / 6 就诊；召回 P/R/F1=1.000，冲突 3/3，重复写入 0，泄漏 0 |
 | 指南语料 | 3 份摘录，13 个 chunk |
 | 入口对话上限 | 50,000 字符 |
 | 抽取/校验/RAG 上下文 | 24k / 16k / 6k 字符 |
