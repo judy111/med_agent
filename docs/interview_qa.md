@@ -325,7 +325,59 @@ if report.high_risk_unsupported:
 - **规则问题优先**：LLM 校验只补充新问题，同字段同类型不覆盖规则结论（`merge_llm_validation`，`validation/engine.py:421`）。
 - **失败语义分明**：规则引擎失败抛错（不可跳过）；DDI 失败是"检查未完成"（转人工），不是"没问题"。
 
+归一化与映射失败的处理见 Q16.2；单条 issue 如何汇总成 `verdict` / `recommended_action` 见 Q17.1。
+
 依据：`coordinators.py:310-390`、`validation/engine.py:81-105,421-459`。
+
+### Q16.2 结构化值被归一化/后处理后，怎么确认它仍在原文中有依据？
+
+**一句话：校验时把"结构化值"和"原文"同时过同一套归一化与别名扩展；映射不到的不当作存在，而是生成 issue 进入重抽/人工，绝不静默放行。**
+
+抽取结果天然会做后处理——"5毫克"可能写成"5mg"，"每天一次"可能写成"qd"，药名可能从商品名改成通用名。如果拿处理后的值直接搜原文，会产生大量假阳性。当前实现是三层：
+
+| 层 | 做法 | 实测例子 |
+|---|---|---|
+| 双向归一化 | 值和原文都过 `normalize_for_match`：全半角、中文数字+单位、单位、频次、途径、标点/空白 | `5毫克`→`5mg`、`每天一次`→`qd`、`口服`→`po`、`5 mg`→`5mg` |
+| 等价类扩展 | 药名走词典别名（`络活喜`→`氨氯地平`、`拜阿司匹灵`→`阿司匹林`）；频次/途径走 variants；疾病走 `_CONDITION_ALIASES` | 病历写通用名、原文说商品名也能命中 |
+| 模糊兜底 | evidence quote 先做归一化子串匹配，失败再按句做 `SequenceMatcher ≥ 0.86` | "氨氯地平每天一次，5毫克"可回溯；"患者自述爬楼后胸闷"这种改写不可回溯 |
+
+处理流程：
+
+```mermaid
+flowchart TD
+    V["结构化值（可能已归一化/后处理）"] --> N["normalize_for_match（值 + 原文同时归一化）"]
+    N --> E{"归一化后能精确/子串命中？"}
+    E -- 是 --> OK["视为有依据"]
+    E -- 否 --> A{"药名/频次/途径/疾病别名或变体能命中？"}
+    A -- 是 --> OK
+    A -- 否 --> Q{"是 evidence quote？"}
+    Q -- 是 --> F{"按句模糊匹配 ≥ 0.86？"}
+    F -- 是 --> OK
+    F -- 否 --> ISSUE["生成 issue：unsupported / uncertain"]
+    Q -- 否 --> ISSUE
+    ISSUE --> R["ValidationReport.from_issues 计算 verdict / recommended_action"]
+    R --> H{"高危字段？"}
+    H -- 是 --> HR["human_review（强制）"]
+    H -- 否 --> RE["re_extract（可重抽且受轮次上限约束）"]
+```
+
+- **归一化只在比较时做，不改写 `extraction`**：`normalize_terms` 节点只做 ICD-10 映射，不修改诊断名，所以规则校验看到的是抽取原值。
+- **映射不到 ≠ 放行**：规则层按"缺乏可回溯依据"生成 issue，再由报告和 L0 决定重抽或人工，医生终审前不会定稿。
+- **evidence 模糊匹配阈值（0.86）是故意保守的**：引文被摘要改写会被判 `evidence_not_traceable`，宁可多复核，也不接受"看起来差不多"。
+
+**已知边界（当前实现，可作为改进项回答）**：
+
+| 场景 | 当前结果 | 原因 / 改进 |
+|---|---|---|
+| 抽取 `原发性高血压`，原文"高血压" | `condition_not_in_source` major（误报） | 别名表只以规范名为 key；应做 alias→canonical 等价类闭包 |
+| 抽取 `2型糖尿病`，原文"没有糖尿病" | `condition_not_in_source` major，而非 `negation_conflict` critical（严重度低估） | 同上；先归一化到同一疾病等价类再判否定 |
+| 剂量 `0.005g` vs 原文 `5mg` | `dose_not_in_source` major（误报） | 只做表示归一化，没做 mg/g/ug 数值换算 |
+| 过敏原 `青霉素类药物` vs 原文"青霉素过敏" | `allergy_not_in_source` critical（误报） | `_check_allergies` 是整串匹配；可复用记忆层的 `ALLERGY_CLASS_MEMBERS` |
+| 值 `160` vs 原文"一百六十"（无单位） | 匹配失败 | 中文数字转换依赖"数字+单位"正则 |
+
+**改进优先级**：疾病别名等价类闭包 → 剂量单位换算 → 过敏类别复用 → 无单位中文数字；并给这些 case 补回归测试（`tests/test_validation.py`）。
+
+依据：`validation/numeric.py:167-184`、`validation/engine.py:41-51,367-385`、`validation/drug_matcher.py:101-112`、`validation/evidence.py:25-46`。
 
 ### Q17. 差异报告（diff report）长什么样？编排层怎么用？
 
@@ -349,6 +401,70 @@ if report.high_risk_unsupported:
 - 问题按 severity 排序、按 `(field, type, message)` 去重。
 
 依据：`schemas/validation.py:93-180`。
+
+### Q17.1 `from_issues` 如何从单条 issue 算出 verdict 和 recommended_action？
+
+**一句话：`verdict` 只看严重度，`recommended_action` 看"高危字段 + 问题性质"；两个维度独立计算，前者用于展示，后者用于路由。**
+
+`ValidationIssue` 只是单条问题，不决定流程。`ValidationReport.from_issues`（`schemas/validation.py:121-180`）做四步：
+
+1. **去重 + 排序**：按 `(field, type, message)` 去重，按 `critical → major → minor → info` 排序。
+2. **算 `verdict`**：任一 critical → `fail`；否则任一 major/minor → `needs_review`；否则 `pass`。info 不阻断。
+3. **每条 issue 转 `FieldDiff`**：
+   - `status`：由 issue type 映射为 `unsupported`（如 `drug_not_in_source`）/ `contradicted`（`negation_conflict`）/ `missing`（`missing_required_field`）/ `uncertain`（`evidence_not_traceable`、`low_confidence`）。
+   - `high_risk`：字段是否以 `past_history.medications / allergies / surgeries / record.medications` 开头。
+   - `suggested_action`：info → keep；高危 → human_review；其余非 supported → re_extract。
+4. **算 `recommended_action`**：存在高危字段的 human_review → `human_review`；否则存在 re_extract → `re_extract`；否则 `pass`。**高危问题优先级最高，不会被其他字段降级。**
+
+```mermaid
+flowchart TD
+    I["ValidationIssue[]"] --> D["去重 + 按 severity 排序"]
+    D --> V{"有 critical？"}
+    V -- 是 --> F["verdict = fail"]
+    V -- 否 --> M{"有 major/minor？"}
+    M -- 是 --> NR["verdict = needs_review"]
+    M -- 否 --> P["verdict = pass"]
+    D --> C["逐条映射 FieldDiff"]
+    C --> H{"高危字段且非 info？"}
+    H -- 是 --> HR["suggested_action = human_review"]
+    H -- 否 --> S{"status 非 supported？"}
+    S -- 是 --> RE["suggested_action = re_extract"]
+    S -- 否 --> K["suggested_action = keep"]
+    HR --> A{"存在高危 human_review？"}
+    RE --> A
+    K --> A
+    A -- 是 --> RA["recommended_action = human_review"]
+    A -- 否 --> B{"存在 re_extract？"}
+    B -- 是 --> RB["recommended_action = re_extract"]
+    B -- 否 --> RC["recommended_action = pass"]
+```
+
+用演示数据实测（8 处注入、10 条 issue）：
+
+| field | severity | status | suggested_action | high_risk |
+|---|---|---|---|---|
+| past_history.allergies[0] | critical | unsupported | human_review | true |
+| past_history.conditions[1] | critical | contradicted | re_extract | false |
+| past_history.medications | critical | contradicted | human_review | true |
+| past_history.medications[3].name | critical | unsupported | human_review | true |
+| record.medications | critical | unsupported | human_review | true |
+| past_history.allergies | major | missing | human_review | true |
+| past_history.medications[0].dose | major | unsupported | human_review | true |
+| past_history.medications[0].dose | major | uncertain | human_review | true |
+| past_history.medications[3] | major | uncertain | human_review | true |
+| physical_exam.findings[1].value | major | unsupported | re_extract | false |
+
+结果：`verdict=fail`（5 条 critical）、`recommended_action=human_review`、`high_risk_unsupported=true`。注意同样是 critical，`conditions[1]` 因为不在高危字段列表里，动作是 `re_extract`；过敏/用药的 critical 全部是 `human_review`。
+
+这两个结论的用途不同：
+
+- `verdict` 面向展示：前端显示"需修改 / 建议审核 / 通过"（`api/static/app.js:242-243`）。
+- `recommended_action` 面向控制流：`SupervisorPolicy.decide_after_validation` 先看 `high_risk_unsupported` 做风险否决，再按 `recommended_action` 路由（`agents/policy.py:30-63`）。
+- `from_issues` 会被调用多次：规则 + DDI 合并后一次（`coordinators.py:378`），LLM 校验合并后再一次（`validation/engine.py:449`），每次都基于当前全量 issue 重算。
+
+复现：`uv run python scripts/demo_rule_validation.py`（打印基线、10 条 issue 明细和 `verdict` / `recommended_action`）。
+
+依据：`schemas/validation.py:121-180`、`agents/policy.py:30-63`、`coordinators.py:378-403`。
 
 ### Q18. 怎么检测 evidence 引用是伪造的？
 

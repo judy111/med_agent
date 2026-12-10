@@ -442,6 +442,9 @@ uv run python scripts/test_llm_path.py
 # 原有单样本幻觉注入回归
 uv run python scripts/run_eval.py
 
+# 规则校验逐条演示：基线通过 + 8 类注入错误的 issue 明细
+uv run python scripts/demo_rule_validation.py
+
 # 纵向多就诊记忆评测（召回/冲突/幂等/隔离）
 uv run python scripts/eval_memory.py --strict
 ```
@@ -658,6 +661,7 @@ scripts/
 ├── run_extraction_eval.py
 ├── ingest_guidelines.py
 ├── run_eval.py
+├── demo_rule_validation.py
 └── test_llm_path.py
 ```
 
