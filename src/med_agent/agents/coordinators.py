@@ -290,6 +290,7 @@ def _findings_to_issues(findings: list[DrugInteractionFinding]) -> list[Validati
                 type="drug_interaction",
                 message=f"药物相互作用（{drugs}）：{finding.mechanism}",
                 suggestion=finding.recommendation or "请医生核对联合用药。",
+                source="tool",
             )
         )
     return issues
@@ -300,7 +301,7 @@ def _rule_issue_summary(report: ValidationReport) -> str:
         return "（无）"
     lines = []
     for issue in report.issues[:20]:
-        line = f"- [{issue.severity}] {issue.field}: {issue.message}"
+        line = f"- [{issue.severity}] {issue.field} ({issue.type})：{issue.message}"
         if issue.source_quote:
             line += f" | 原文：{issue.source_quote}"
         lines.append(line)
@@ -494,6 +495,8 @@ class VerificationCoordinator:
             report,
             llm_result.output,
             validator_model=f"{settings.provider_label} / {settings.llm_model}",
+            dialogue_text=dialogue.factual_text(),
+            extraction=state["extraction"],
         )
         counts = merged.counts()
         detail = (
@@ -574,11 +577,18 @@ class ResolutionCoordinator:
             if not selection.context:
                 failed_sections.append(section)
                 continue
-            issues = [
-                f"{diff.field}: {diff.reason}"
-                for diff in report.diffs
-                if diff.field in section_fields
-            ]
+            issues = []
+            for diff in report.diffs:
+                if diff.field not in section_fields:
+                    continue
+                text = f"{diff.field}: {diff.reason}"
+                if diff.disputed and diff.dispute_quote:
+                    status = "反证已通过原文回溯" if diff.dispute_verified else "反证未通过原文回溯"
+                    text += (
+                        f"（校验 Agent 异议：{diff.dispute_reason or '无'}；{status}；"
+                        f"引用：{diff.dispute_quote}。请以原文为准重新核对。）"
+                    )
+                issues.append(text)
             try:
                 candidate_result = tools.extract_targeted(
                     self.deps,

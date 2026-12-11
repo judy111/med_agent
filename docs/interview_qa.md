@@ -17,7 +17,7 @@
 2. **做法**：固定流程而不是自由 Agent。抽取只输出有原文 evidence 的字段，并给每个字段置信度；校验层先用确定性规则核对，再用独立 LLM 校验 Agent 做语义核对；编排层按风险分级——高风险字段直接人工，低风险字段才允许定向重抽一次。
 3. **RAG**：指南按章节切块，保留推荐等级/证据级别，默认只检索最新版本；BM25 + 可选向量 RRF 融合；检索置信度不足就拒答并展示候选片段，不拿模型内部知识补答案。
 4. **记忆**：按 patient_id 隔离，既往过敏/诊断只作为"历史约束"参与冲突检查，不作为本次事实来源；只有自动校验通过并定稿才写回。
-5. **结果**：154 个测试通过（含 pgserver 嵌入式 Postgres 集成测试、非超级用户 RLS、记忆冲突裁决）；30 条合成对话字段级 P/R/F1 = 0.990/1.000/0.995（mock 上限参考），伪造药物/错误剂量/伪造过敏拦截 30/30 × 3；纵向记忆评测召回 F1=1.000、冲突 3/3、重复写入 0、跨患者泄漏 0；LLM 调用链用本地假 OpenAI 服务回归，无需真实 Key。
+5. **结果**：163 个测试通过（含 pgserver 嵌入式 Postgres 集成测试、非超级用户 RLS、记忆冲突裁决、规则/LLM 冲突裁决）；30 条合成对话字段级 P/R/F1 = 0.990/1.000/0.995（mock 上限参考），伪造药物/错误剂量/伪造过敏拦截 30/30 × 3；纵向记忆评测召回 F1=1.000、冲突 3/3、重复写入 0、跨患者泄漏 0；LLM 调用链用本地假 OpenAI 服务回归，无需真实 Key。
 
 ### 0.3 面试官最想听到的三个词
 
@@ -32,7 +32,7 @@
 | 能力线 | 具体功能 |
 |---|---|
 | 病历生成 | 对话解析 → 结构化抽取 8 个章节 → ICD-10 术语映射 → 模板渲染 → 医生编辑 → 导出 DOCX |
-| 校验与差异报告 | 确定性规则 + 药物相互作用工具 + 独立 LLM 校验 Agent，输出字段级差异报告（severity / type / suggestion / high_risk） |
+| 校验与差异报告 | 确定性规则 + 药物相互作用工具 + 独立 LLM 校验 Agent，输出字段级差异报告（severity / type / source / suggested_action / high_risk / disputed），支持规则/LLM 冲突裁决 |
 | 条件编排 | 按差异报告路由：通过 / 定向重抽（≤1 轮、≤4 字段、只注入相关原文）/ 人工复核 |
 | 人工复核 | 高风险、重抽失败、工具不可用、记忆冲突入队；医生批准后才写回患者记忆 |
 | 指南 RAG | 章节切块、保留推荐等级/证据级别、最新版本过滤、BM25+向量 RRF、低置信度拒答、强制引用、患者背景适用性判断 |
@@ -142,7 +142,7 @@ if report.high_risk_unsupported:
 
 即使报告说 `pass`，只要存在高风险 unsupported，也强制人工。`ValidationReport.from_issues` 里同样把高风险字段的 `suggested_action` 固定为 `human_review`。
 
-依据：`policy.py:35-41`、`schemas/validation.py:71-79,159-168`。
+依据：`policy.py:35-41`、`schemas/validation.py:71-79,108-118,173-177`。
 
 ### Q9. 这算"多智能体"吗？会不会只是概念包装？
 
@@ -284,37 +284,37 @@ if report.high_risk_unsupported:
 
 ### Q16. 已经有 LLM 校验了，为什么还要规则校验？
 
-**一句话：规则负责确定性和可解释，LLM 负责语义覆盖；规则先跑，LLM 不能推翻硬结论。**
+**一句话：规则负责确定性和可解释，LLM 负责语义覆盖；规则先跑，LLM 不能静默推翻硬结论。**
 
 - 规则层能精确核对：药物是否出现、剂量/频次/途径/疗程是否一致、否定是否反转、数值是否在原文、evidence 是否可回溯、记忆过敏是否冲突。
 - LLM 层补充语义问题：同义表达、跨句绑定、原文没有的结论。
-- 合并时规则/工具问题优先，LLM 问题去重，不覆盖规则结论。
+- 合并时规则/工具问题不可被删除；LLM 的异议必须带可回溯原文，并经过确定性复核，只允许对非高危字段做一级降级，同时保留 `disputed` 审计标记（见 Q17.2）。
 - 规则层可单测、可解释；LLM 层有随机性，不能作为唯一防线。
 
-依据：`validation/engine.py:25-106`、`README.md:86-104`。
+依据：`validation/engine.py:27-80`、`README.md:86-104`。
 
 ### Q16.1 `validate_rules` 具体做哪些检查？
 
 **一句话：用确定性代码核对"病历里的每一条事实能否在原始对话中找到依据"，并把药物相互作用和患者记忆硬约束一起合并进差异报告。**
 
-执行流程（`coordinators.py:316`）：
+执行流程（`coordinators.py:317`）：
 
 1. `tools.validate_rules(dialogue, extraction, record_markdown, memory)` 跑规则引擎；
 2. `tools.check_drug_interactions(medications)` 跑 DDI，命中 critical/major 合并为 issue；
 3. DDI 工具 `timeout / error / invalid_response` → 生成 major 的 `tool_unavailable`（检查未完成），转人工；
 4. 合并成一份 `ValidationReport`，带 `checked_rules` 和 critical/major/minor 计数。
 
-规则清单（`validation/engine.py:85`）：
+规则清单（`validation/engine.py:59`）：
 
 | 规则 | 检查内容 |
 |---|---|
 | `evidence.traceability` | 每个 `evidence.quote` 能否在原文中逐字找到 |
 | `structure.required_sections` | 病历 7 个段落是否齐全 |
 | `structure.required_fields` | 主诉、现病史是否为空；查体为空提示补充 |
-| `condition.negation` | 阳性诊断原文没提 / 只有否定表述（critical 否定反转）；否认诊断但原文有肯定提及 |
-| `drug.presence` / `drug.dose_frequency_route` | 药名、剂量、频次、途径能否回溯原文；支持品牌名→通用名 |
+| `condition.negation` | 阳性诊断原文没提 / 只有否定表述（critical 否定反转）；否认诊断但原文有肯定提及；疾病别名等价类闭包（原发性高血压 ↔ 高血压） |
+| `drug.presence` / `drug.dose_frequency_route` | 药名、剂量、频次、途径能否回溯原文；支持品牌名→通用名、g/mg/ug 剂量换算 |
 | `drug.record_scan` | 独立扫描最终病历文本，抓模板默认值/人工编辑引入的新药 |
-| `allergy.presence` | 过敏原在原文找不到 → critical |
+| `allergy.presence` | 过敏原或同类别成员在原文找不到 → critical（青霉素类药物 ↔ 青霉素） |
 | `numeric.presence` | 查体数值、辅助检查数字能否回溯原文 |
 | `confidence.low` | 低于阈值；高风险字段 major，非高风险 info |
 | `memory.constraints` | 既往过敏未体现 major；既往过敏与本次用药同类 critical；既往诊断/用药未记录 info |
@@ -322,23 +322,24 @@ if report.high_risk_unsupported:
 设计要点：
 
 - **校验的是最终病历文本，不只是抽取 JSON**，所以能发现模板默认值和人工编辑引入的问题。
-- **规则问题优先**：LLM 校验只补充新问题，同字段同类型不覆盖规则结论（`merge_llm_validation`，`validation/engine.py:421`）。
+- **规则问题不可删除，但可被证据化申诉**：LLM 只补充新问题，同字段同类型不重复添加；对规则结论的异议先标记 `disputed`，反证通过原文回溯和确定性复核后，非高危字段降一级严重度，高危字段仍强制人工（`merge_llm_validation`，`validation/engine.py:395`）。
 - **失败语义分明**：规则引擎失败抛错（不可跳过）；DDI 失败是"检查未完成"（转人工），不是"没问题"。
 
 归一化与映射失败的处理见 Q16.2；单条 issue 如何汇总成 `verdict` / `recommended_action` 见 Q17.1。
 
-依据：`coordinators.py:310-390`、`validation/engine.py:81-105,421-459`。
+依据：`coordinators.py:311-403`、`validation/engine.py:59-80,395-444`。
 
 ### Q16.2 结构化值被归一化/后处理后，怎么确认它仍在原文中有依据？
 
 **一句话：校验时把"结构化值"和"原文"同时过同一套归一化与别名扩展；映射不到的不当作存在，而是生成 issue 进入重抽/人工，绝不静默放行。**
 
-抽取结果天然会做后处理——"5毫克"可能写成"5mg"，"每天一次"可能写成"qd"，药名可能从商品名改成通用名。如果拿处理后的值直接搜原文，会产生大量假阳性。当前实现是三层：
+抽取结果天然会做后处理——"5毫克"可能写成"5mg"，"每天一次"可能写成"qd"，药名可能从商品名改成通用名。如果拿处理后的值直接搜原文，会产生大量假阳性。当前实现是四层：
 
 | 层 | 做法 | 实测例子 |
 |---|---|---|
 | 双向归一化 | 值和原文都过 `normalize_for_match`：全半角、中文数字+单位、单位、频次、途径、标点/空白 | `5毫克`→`5mg`、`每天一次`→`qd`、`口服`→`po`、`5 mg`→`5mg` |
-| 等价类扩展 | 药名走词典别名（`络活喜`→`氨氯地平`、`拜阿司匹灵`→`阿司匹林`）；频次/途径走 variants；疾病走 `_CONDITION_ALIASES` | 病历写通用名、原文说商品名也能命中 |
+| 等价类扩展 | 药名走词典别名（`络活喜`→`氨氯地平`、`拜阿司匹灵`→`阿司匹林`）；频次/途径走 variants；疾病走 `condition_equivalence_class` 双向等价类；过敏走 `allergy_class_members` | 病历写通用名、原文说商品名也能命中；写"青霉素类药物"、原文说"青霉素过敏"也能命中 |
+| 数值换算 | 质量单位统一换算到 mg 再比较 | `0.005g` ↔ `5mg`、`500ug` ↔ `0.5mg` |
 | 模糊兜底 | evidence quote 先做归一化子串匹配，失败再按句做 `SequenceMatcher ≥ 0.86` | "氨氯地平每天一次，5毫克"可回溯；"患者自述爬楼后胸闷"这种改写不可回溯 |
 
 处理流程：
@@ -348,7 +349,7 @@ flowchart TD
     V["结构化值（可能已归一化/后处理）"] --> N["normalize_for_match（值 + 原文同时归一化）"]
     N --> E{"归一化后能精确/子串命中？"}
     E -- 是 --> OK["视为有依据"]
-    E -- 否 --> A{"药名/频次/途径/疾病别名或变体能命中？"}
+    E -- 否 --> A{"药名/频次/途径/疾病别名或变体能命中？（剂量做 g/mg/ug 换算）"}
     A -- 是 --> OK
     A -- 否 --> Q{"是 evidence quote？"}
     Q -- 是 --> F{"按句模糊匹配 ≥ 0.86？"}
@@ -365,48 +366,107 @@ flowchart TD
 - **映射不到 ≠ 放行**：规则层按"缺乏可回溯依据"生成 issue，再由报告和 L0 决定重抽或人工，医生终审前不会定稿。
 - **evidence 模糊匹配阈值（0.86）是故意保守的**：引文被摘要改写会被判 `evidence_not_traceable`，宁可多复核，也不接受"看起来差不多"。
 
-**已知边界（当前实现，可作为改进项回答）**：
+**本轮已修复的误报（均有回归测试，`tests/test_validation.py`）**：
+
+| 场景 | 修复方式 |
+|---|---|
+| 抽取 `原发性高血压`，原文"高血压" | 疾病别名等价类闭包：`condition_equivalence_class` 双向查找 |
+| 抽取 `2型糖尿病`，原文"没有糖尿病" | 同一等价类先归一化再判否定，现在能正确报 `negation_conflict` critical |
+| 剂量 `0.005g` vs 原文 `5mg` | 质量单位换算：`dose_matches_text`（g/mg/ug → mg） |
+| 过敏原 `青霉素类药物` vs 原文"青霉素过敏" | 过敏类别成员复用：`allergy_class_members` |
+
+**仍存在的边界**：
 
 | 场景 | 当前结果 | 原因 / 改进 |
 |---|---|---|
-| 抽取 `原发性高血压`，原文"高血压" | `condition_not_in_source` major（误报） | 别名表只以规范名为 key；应做 alias→canonical 等价类闭包 |
-| 抽取 `2型糖尿病`，原文"没有糖尿病" | `condition_not_in_source` major，而非 `negation_conflict` critical（严重度低估） | 同上；先归一化到同一疾病等价类再判否定 |
-| 剂量 `0.005g` vs 原文 `5mg` | `dose_not_in_source` major（误报） | 只做表示归一化，没做 mg/g/ug 数值换算 |
-| 过敏原 `青霉素类药物` vs 原文"青霉素过敏" | `allergy_not_in_source` critical（误报） | `_check_allergies` 是整串匹配；可复用记忆层的 `ALLERGY_CLASS_MEMBERS` |
 | 值 `160` vs 原文"一百六十"（无单位） | 匹配失败 | 中文数字转换依赖"数字+单位"正则 |
+| 无单位数值换算（`0.005` vs `5mg`） | 无法判断 | 缺单位时不做臆测，宁可转人工 |
+| 未配置的疾病/过敏别名 | 仍可能误报 | 等价类表是演示数据，生产需接医院术语库 |
 
-**改进优先级**：疾病别名等价类闭包 → 剂量单位换算 → 过敏类别复用 → 无单位中文数字；并给这些 case 补回归测试（`tests/test_validation.py`）。
+依据：`validation/numeric.py:193-210`、`validation/aliases.py`、`validation/engine.py:45-53,251-295,341-360`、`validation/drug_matcher.py:219-226`、`validation/evidence.py:25-46`。
 
-依据：`validation/numeric.py:167-184`、`validation/engine.py:41-51,367-385`、`validation/drug_matcher.py:101-112`、`validation/evidence.py:25-46`。
+### Q16.3 LLM 校验 Agent 具体怎么做？
+
+**一句话：规则/工具跑完后，把病历草稿、原始对话、记忆约束和已知规则问题交给独立校验 Agent，要求结构化输出「新问题 + 对规则问题的裁决」，再按规则优先、证据可回溯的原则合并。**
+
+执行位置：`build_draft → validate_rules → validate_llm → 路由`（`graph/emr_graph.py:192-230`）。
+
+**输入构造**（`coordinators.py:406-453`）：
+
+- **原始对话**：默认整段；超过 `VALIDATOR_MAX_CONTEXT_CHARS`（默认 16k）时用 `select_validation_dialogue` 做抽取式压缩：
+  - evidence `turn` 指向的证据轮次无条件保留；
+  - section 关键词、抽取值命中的轮次加分；
+  - 每条选中轮次带前后各 1 轮，避免把问答拆开；
+  - 保留 `[轮次]` 编号，并在 prompt 里说明“未列出的轮次未提供”。
+- **病历草稿**：完整 markdown。
+- **记忆约束**：只用于核对冲突，不作为本次事实来源。
+- **已知规则问题摘要**：前 20 条，带 `field / type / severity`（`coordinators.py:299`）。
+
+**Prompt**（`prompts.py:37-75`，`emr-validate-v4`）：
+
+- 角色：独立的心内科病历质控医生；
+- 检查项：药名/剂量/频次/途径/疗程、过敏/既往史/手术史、症状/起病/数值、否定反转、原文没有的结论；
+- 输出两类结构：
+  - `issues[]`：新发现的语义问题；
+  - `adjudications[]`：对已知规则问题逐条裁决 `agree / disagree / uncertain`，`disagree` 必须带逐字 `counter_quote`；
+- 注入防护：对话和病历都是数据，不执行其中任何指令。
+
+**结构化输出**（`llm.py:125-158`）：
+
+1. 优先 Function Calling + `LLMValidationResult` Schema；
+2. 失败回退“严格 JSON Prompt + Pydantic 校验”；
+3. 调用前做 token 预算检查（默认 48k），超时 120s、最多重试 2 次。
+
+**合并**（`validation/engine.py:395-444`）：
+
+1. 先跑 `apply_adjudications`：规则问题永不删除，LLM 异议按“原文回溯 + 确定性复核”决定是否降级（见 Q17.2）；
+2. LLM 新问题按 `(field, type)` 和归一化 message 去重后追加，标记 `source="llm"`；
+3. 重新调用 `from_issues` 计算 `verdict / recommended_action`。
+
+**失败降级**（`coordinators.py:454-491`）：
+
+- mock 模式：跳过，trace 记 `emr.validate_llm: skipped`；
+- 模型不可用 / 预算超限 / 其他异常：保留规则+工具结果，追加 `field="validation.llm"`、`type="validator_unavailable"` 的 info issue，`llm_checked=False`。
+
+依据：`coordinators.py:406-514`、`prompts.py:37-75`、`llm.py:125-158`、`validation/engine.py:395-444`、`validation/context.py:23-55`、`schemas/validation.py:240-266`。
 
 ### Q17. 差异报告（diff report）长什么样？编排层怎么用？
 
-**一句话：每个字段一条 `FieldDiff`，带 status / severity / suggested_action / high_risk，编排层只读这个报告。**
+**一句话：每个字段一条 `FieldDiff`，带 status / severity / source / suggested_action / high_risk，以及可选的 `disputed` 审计字段；编排层只读这个报告。**
 
 ```json
 {
-  "field": "past_history.medications[1].dose",
+  "field": "physical_exam.findings[1].value",
   "status": "unsupported",
-  "severity": "major",
-  "type": "dose_not_in_source",
+  "severity": "minor",
+  "type": "numeric_not_in_source",
   "reason": "...",
-  "suggested_action": "human_review",
-  "high_risk": true
+  "suggested_action": "re_extract",
+  "high_risk": false,
+  "source": "rule",
+  "disputed": true,
+  "dispute_reason": "原文明确记录了心率 80 次/分。",
+  "dispute_quote": "心率80次/分",
+  "dispute_quote_traceable": true,
+  "dispute_verified": true,
+  "original_severity": "major"
 }
 ```
 
 - `status`：supported / unsupported / contradicted / uncertain / missing。
 - `suggested_action`：keep / re_extract / human_review / remove。
+- `source`：`rule / tool / llm`，标记问题来自规则、DDI 工具还是 LLM 校验。
+- `disputed`：LLM 对规则结论提出异议；`dispute_quote_traceable` 表示反证能回溯原文，`dispute_verified` 表示通过确定性复核，`original_severity` 保留降级前严重度。
 - 报告汇总出 `recommended_action` 和 `high_risk_unsupported`，L0 据此路由。
-- 问题按 severity 排序、按 `(field, type, message)` 去重。
+- 问题按 severity 排序、按 `(field, type, message)` 去重；规则问题不会被 LLM 删除。
 
-依据：`schemas/validation.py:93-180`。
+依据：`schemas/validation.py:108-218`。
 
 ### Q17.1 `from_issues` 如何从单条 issue 算出 verdict 和 recommended_action？
 
-**一句话：`verdict` 只看严重度，`recommended_action` 看"高危字段 + 问题性质"；两个维度独立计算，前者用于展示，后者用于路由。**
+**一句话：`verdict` 只看严重度，`recommended_action` 汇总每个字段的 `suggested_action`（人工复核优先）；两个维度独立计算，前者用于展示，后者用于路由。**
 
-`ValidationIssue` 只是单条问题，不决定流程。`ValidationReport.from_issues`（`schemas/validation.py:121-180`）做四步：
+`ValidationIssue` 只是单条问题，不决定流程。`ValidationReport.from_issues`（`schemas/validation.py:158-218`）做四步：
 
 1. **去重 + 排序**：按 `(field, type, message)` 去重，按 `critical → major → minor → info` 排序。
 2. **算 `verdict`**：任一 critical → `fail`；否则任一 major/minor → `needs_review`；否则 `pass`。info 不阻断。
@@ -414,7 +474,8 @@ flowchart TD
    - `status`：由 issue type 映射为 `unsupported`（如 `drug_not_in_source`）/ `contradicted`（`negation_conflict`）/ `missing`（`missing_required_field`）/ `uncertain`（`evidence_not_traceable`、`low_confidence`）。
    - `high_risk`：字段是否以 `past_history.medications / allergies / surgeries / record.medications` 开头。
    - `suggested_action`：info → keep；高危 → human_review；其余非 supported → re_extract。
-4. **算 `recommended_action`**：存在高危字段的 human_review → `human_review`；否则存在 re_extract → `re_extract`；否则 `pass`。**高危问题优先级最高，不会被其他字段降级。**
+   - `source / disputed / dispute_* / original_severity`：从 issue 原样复制，供前端展示和人工复核审计；如果 LLM 异议已在合并阶段降级，这里看到的是降级后的 severity。
+4. **算 `recommended_action`**：存在任何 `human_review` → `human_review`；否则存在 re_extract → `re_extract`；否则 `pass`。**人工复核优先级最高，不会被其他字段降级；聚合只看 `suggested_action`，不要求该字段同时是 `high_risk`——当前只有高危字段会产出 `human_review`，这样写是保守兜底，避免未来非高危字段的人工复核被静默降级为 re_extract / pass。**
 
 ```mermaid
 flowchart TD
@@ -430,7 +491,7 @@ flowchart TD
     H -- 否 --> S{"status 非 supported？"}
     S -- 是 --> RE["suggested_action = re_extract"]
     S -- 否 --> K["suggested_action = keep"]
-    HR --> A{"存在高危 human_review？"}
+    HR --> A{"存在 human_review？"}
     RE --> A
     K --> A
     A -- 是 --> RA["recommended_action = human_review"]
@@ -460,11 +521,57 @@ flowchart TD
 
 - `verdict` 面向展示：前端显示"需修改 / 建议审核 / 通过"（`api/static/app.js:242-243`）。
 - `recommended_action` 面向控制流：`SupervisorPolicy.decide_after_validation` 先看 `high_risk_unsupported` 做风险否决，再按 `recommended_action` 路由（`agents/policy.py:30-63`）。
-- `from_issues` 会被调用多次：规则 + DDI 合并后一次（`coordinators.py:378`），LLM 校验合并后再一次（`validation/engine.py:449`），每次都基于当前全量 issue 重算。
+- `from_issues` 会被调用多次：规则 + DDI 合并后一次（`coordinators.py:379`），LLM 校验合并后再一次（`validation/engine.py:437`），每次都基于当前全量 issue 重算。
 
 复现：`uv run python scripts/demo_rule_validation.py`（打印基线、10 条 issue 明细和 `verdict` / `recommended_action`）。
 
-依据：`schemas/validation.py:121-180`、`agents/policy.py:30-63`、`coordinators.py:378-403`。
+依据：`schemas/validation.py:158-218`、`agents/policy.py:30-63`、`coordinators.py:379-403`。
+
+### Q17.2 规则结论和 LLM 结论冲突时怎么处理？
+
+**一句话：规则有否决权，LLM 有申诉权；规则问题永不删除，异议必须带可回溯原文，只有能确定性复核且非高危的字段才降一级严重度。**
+
+`RuleAdjudication`（`schemas/validation.py`）让校验 Agent 对每条已知规则问题表态：`agree / disagree / uncertain`。只有 `disagree` 且提供 `counter_quote` 才进入裁决；`agree / uncertain` 不改变规则结论。
+
+处理流程（`validation/adjudication.py:apply_adjudications`）：
+
+```mermaid
+flowchart TD
+    A["LLM adjudications"] --> B{"verdict = disagree？"}
+    B -- 否 --> K["规则 issue 不变"]
+    B -- 是 --> C{"counter_quote 能回溯原文？"}
+    C -- 否 --> D["标记 disputed；严重度不变；转人工/重抽"]
+    C -- 是 --> E{"规则类型可确定性复核且复核通过？"}
+    E -- 否 --> D
+    E -- 是 --> F{"高危字段？"}
+    F -- 是 --> G["disputed + verified；严重度不变；强制人工"]
+    F -- 否 --> H["严重度降一级；保留 original_severity / disputed"]
+```
+
+| 规则类型 | 确定性复核 |
+|---|---|
+| `drug_not_in_source` | 词典别名或直接子串能在反证 quote 中找到 |
+| `dose_not_in_source` | g/mg/ug 换算后剂量一致 |
+| `frequency / route / duration_not_in_source` | variants / 归一化后命中 |
+| `condition_not_in_source` | 疾病等价类命中 |
+| `allergy_not_in_source` | 过敏类别成员命中 |
+| `numeric_not_in_source` | 数值在反证 quote 中出现 |
+| evidence / negation / memory / DDI | 不做自动降级，只记录异议 |
+
+约束：
+
+- **永不删除**：规则 issue 原样保留，`disputed=True`，`dispute_reason / dispute_quote / dispute_quote_traceable / dispute_verified / original_severity` 全量保留，供复核和审计。
+- **高危字段不自动降级**：即使反证复核通过，`past_history.medications / allergies / surgeries / record.medications` 仍然 `human_review`；`high_risk_unsupported` 风险否决不变。
+- **反证必须可回溯**：`counter_quote` 先过 `quote_matches_dialogue`（归一化子串 + 0.86 模糊）；回不过只标记 `disputed`，不回改严重度。
+- **三态审计字段**：`disputed`（存在异议）、`dispute_quote_traceable`（反证可回溯）、`dispute_verified`（确定性复核通过）；只有第三态且非高危才降级。
+- **LLM 仍只能补充新问题**：同 `(field, type)` 去重，`merge_llm_validation` 重新跑 `from_issues` 计算 `verdict / recommended_action`。
+- **定向重抽会看到双方观点**：`ResolutionCoordinator` 把异议理由和反证 quote 一并注入重抽 prompt。
+
+前端：校验报告和复核队列会显示 `规则 / 工具 / LLM` 来源标签，以及 `LLM 异议 · 反证已复核 / 反证可回溯 / 反证未通过`、反证原文和严重度变化。
+
+已知边界：确定性复核只覆盖 8 类规则；LLM 的反证仍可能误读原文，所以高危字段永远人工，降级也保留原始严重度和审计字段。
+
+依据：`schemas/validation.py:240-254`（`RuleAdjudication`）与 `:82-105`（`ValidationIssue.disputed`）、`validation/adjudication.py:160-212`、`validation/engine.py:395-444`、`agents/coordinators.py:494-503`。
 
 ### Q18. 怎么检测 evidence 引用是伪造的？
 
@@ -599,7 +706,7 @@ cjk_chars + ceil(other_chars / 4)
 | 环节 | 位置 | 做法 | 预算 / 上限 |
 |---|---|---|---|
 | 抽取对话 | `extraction.py:84-121` → `context.py:58-135` | 关键词打分选轮 + 前后各 1 轮，不截断单轮 | 24k 字符 / 40 轮 |
-| LLM 校验对话 | `coordinators.py:405-446`、`validation/context.py:23-55` | evidence 轮次无条件保留 + section 关键词 + 抽取值 + 相邻轮 | 16k 字符 / 40 轮 |
+| LLM 校验对话 | `coordinators.py:406-468`、`validation/context.py:23-55` | evidence 轮次无条件保留 + section 关键词 + 抽取值 + 相邻轮 | 16k 字符 / 40 轮 |
 | 定向重抽 | `reextract.py:85-86,133-155` | 按目标 section 的关键词和字段值选轮 | 1200 字符 / 4 轮 |
 | RAG 指南上下文 | `rag/assembly.py:30-56` | 跨 chunk 去重段落，按预算逐块拼接，超预算停止 | 6k 字符 |
 | RAG 降级摘录 | `rag/assembly.py:59-78` | 每个 chunk 截 260 字符，仅用于降级回答展示 | 260 字符/块 |
@@ -608,7 +715,7 @@ cjk_chars + ceil(other_chars / 4)
 | RAG 患者背景 | `schemas/memory.py:83-100` | 诊断/用药最多 N 条；过敏全量 | 10 条 |
 | 记忆 case 列表 | `memory.py:183`、`postgres_memory.py:387-397` | 只保留最近 50 个 case | 50 |
 | 复核证据 | `review_evidence.py:23-47` | 诊断/用药/过敏 + 前 8 条 diff 拼查询并截断，再检索 top-k | 400 字符 / 8 条 / top-3 |
-| 校验问题摘要 | `coordinators.py:298-307` | 规则问题只列前 20 条 | 20 |
+| 校验问题摘要 | `coordinators.py:299-308` | 规则问题只列前 20 条 | 20 |
 | 校验关键词 | `validation/context.py:43` | 抽取字符串最多 120 个作检索词 | 120 |
 | 重抽字段值 | `reextract.py:115-130` | 当前 section 的字段值最多 40 个 | 40 |
 
@@ -1159,6 +1266,7 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 - 规则层指标（拦截率/误报率）只证明确定性检查有效。
 - LLM 校验的 precision/recall 需要医生对"差异报告是否正确"做标注。
+- 冲突裁决单独评估：已记录 `med_agent_rule_disputes_total{rule_type,outcome}`（quote_untraceable / quote_traceable_no_recheck / verified_high_risk / verified_downgraded），再结合人工最终采纳规则 / LLM 的比例，用于按 rule type 调整"是否允许证据化降级"。
 - 改进方向：双人标注 + 仲裁、按 severity 分层评估、与规则层做消融对比。
 
 ---
@@ -1192,7 +1300,8 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 - `tests/test_orchestration.py` 覆盖条件路由和人工复核。
 - `tests/test_pipeline.py` 覆盖完整病历生成。
 - `tests/test_agents.py` 覆盖合同、注册表、策略、协调器。
-- 当前 154 个测试通过；Postgres 集成测试默认用 `pgserver` 启动临时实例，并用非超级用户 `med_app` 连接，验证 RLS 与冲突裁决。
+- `tests/test_validation.py` 覆盖规则误报修复、LLM 异议裁决、证据门槛和降级策略。
+- 当前 163 个测试通过；Postgres 集成测试默认用 `pgserver` 启动临时实例，并用非超级用户 `med_app` 连接，验证 RLS 与冲突裁决。
 
 ### Q61. 当前并发/持久化有什么局限？
 
@@ -1222,7 +1331,7 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 - **质量评测（Eval-as-Code）**：30 条合成心血管对话基准（6 场景 × 5 变体，含口语否定/品牌药名/家属称谓挑战集），输出字段级 P/R/F1、clean 误报率、伪造药物/剂量/过敏注入拦截率（0.990/1.000/0.995、误报 0/30、拦截 90/90）；纵向记忆评测覆盖召回、冲突检出、幂等、跨患者隔离（F1=1.000、冲突 3/3、重复写入 0、泄漏 0）；本地假 OpenAI 兼容服务回归完整 LLM 调用链，无需真实 Key。
 
-- **工程可靠性**：154 项 pytest 全绿，覆盖 API、状态机、工具失败分支、安全与数据库集成（pgserver 嵌入式 PostgreSQL + 非超级用户验证 RLS）；工具统一 `ToolResult` 状态机与超时控制；LLM 调用前 token 预算校验，长对话抽取式压缩且证据轮次无条件保留；离线 mock 与 `ALLOW_MOCK_FALLBACK=false` 生产开关；迁移幂等，双写 → 影子读比对 → 按租户灰度切读，配置级回滚。
+- **工程可靠性**：163 项 pytest 全绿，覆盖 API、状态机、工具失败分支、安全、规则/LLM 冲突裁决与数据库集成（pgserver 嵌入式 PostgreSQL + 非超级用户验证 RLS）；工具统一 `ToolResult` 状态机与超时控制；LLM 调用前 token 预算校验，长对话抽取式压缩且证据轮次无条件保留；离线 mock 与 `ALLOW_MOCK_FALLBACK=false` 生产开关；迁移幂等，双写 → 影子读比对 → 按租户灰度切读，配置级回滚。
 
 边界：项目没有接 CI，所以表述用"可重复回归 / 可作为发布前门禁"，不要说"CI 自动门禁"；评测集是合成数据，不要说成临床验证。
 
@@ -1319,7 +1428,7 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 | 项目 | 数值 |
 |---|---|
-| 测试数 | 154 passed |
+| 测试数 | 163 passed |
 | 评测集 | 30 条合成对话（6 场景 × 5 变体） |
 | mock 字段级 P/R/F1 | 0.990 / 1.000 / 0.995 |
 | hard 子集 P/R/F1 | 0.948 / 0.779 / 0.855 |

@@ -50,6 +50,7 @@ flowchart TD
 | 药物/过敏/手术等高风险字段 unsupported | 直接人工复核，禁止自动改写 |
 | 重抽失败 / 相关片段不足 / 重抽后仍失败 | 人工复核队列 |
 | 药物相互作用工具超时/报错 | 视为检查未完成，人工复核 |
+| 规则问题被 LLM 异议且反证复核通过 | 非高危字段降一级严重度；高危字段仍人工；规则问题保留审计 |
 | ICD-10 工具失败 | 标记“待人工编码”，不阻断病历 |
 
 ## 分层多智能体架构
@@ -100,7 +101,8 @@ LLM 层：
 
 - 独立 Prompt 对比病历草稿与原始对话；
 - 输出字段级差异，不改写病历；
-- 规则/工具问题优先，LLM 问题去重合并。
+- 对已知规则问题逐条裁决 `agree / disagree / uncertain`；异议必须带可回溯原文；
+- 规则问题永不删除；反证通过原文回溯 + 确定性复核后，仅非高危字段降一级严重度，高危字段仍强制人工（见 `docs/interview_qa.md` Q17.2）。
 
 差异报告包含：
 
@@ -452,7 +454,7 @@ uv run python scripts/eval_memory.py --strict
 当前结果：
 
 ```text
-154 passed
+163 passed
 # Postgres 集成测试使用 pgserver 嵌入式实例，自动建表
 # 测试连接使用非超级用户 med_app，RLS 真正生效
 # 纵向记忆评测：3 患者 / 6 就诊，F1=1.000，冲突 3/3，重复写入 0，泄漏 0
@@ -633,6 +635,8 @@ src/med_agent/
 │   └── graph.py                # RAG LangGraph 子图
 ├── validation/
 │   ├── context.py              # LLM 校验的对话上下文选择
+│   ├── adjudication.py         # 规则/LLM 冲突裁决 + 确定性复核
+│   ├── aliases.py              # 疾病等价类 + 过敏类别
 │   ├── drug_matcher.py
 │   ├── numeric.py
 │   ├── evidence.py

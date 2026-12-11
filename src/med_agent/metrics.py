@@ -337,6 +337,11 @@ MEMORY_SHADOW_READ_TOTAL = METRICS.counter(
     "双写影子读比对结果（match / mismatch / error）",
     ("result",),
 )
+RULE_DISPUTES_TOTAL = METRICS.counter(
+    "med_agent_rule_disputes_total",
+    "LLM 对规则结论的异议数（按规则类型与裁决结果）",
+    ("rule_type", "outcome"),
+)
 
 
 def reset_metrics() -> None:

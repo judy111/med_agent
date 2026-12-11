@@ -14,6 +14,8 @@ from ..schemas.validation import (
     ValidationReport,
     is_high_risk_field,
 )
+from .adjudication import apply_adjudications
+from .aliases import allergy_class_members, condition_equivalence_class
 from .drug_matcher import DrugLexicon, get_drug_lexicon
 from .evidence import check_evidence, quote_matches_dialogue
 from .numeric import (
@@ -40,42 +42,14 @@ _NEGATION_PREFIXES = ("否认", "没有", "无", "未", "不是", "排除")
 _NEGATION_SUFFIXES = ("没有", "也没有", "否认", "无", "未", "不是", "排除")
 _EMR_SECTIONS = ["主诉", "现病史", "既往史", "个人史", "家族史", "体格检查", "辅助检查"]
 
-# 口语/别名 → 规范诊断名。生产可换成医院的诊断同义词表。
-_CONDITION_ALIASES: dict[str, list[str]] = {
-    "高血压": ["血压高", "高血压病", "原发性高血压"],
-    "高脂血症": ["血脂高", "血脂异常", "高胆固醇血症"],
-    "心房颤动": ["房颤", "心房纤颤"],
-    "心力衰竭": ["心衰", "充血性心力衰竭"],
-    "冠心病": ["冠状动脉粥样硬化性心脏病", "稳定性冠心病"],
-    "糖尿病": ["2型糖尿病", "二型糖尿病"],
-}
-
-# 演示用交叉过敏类别；生产应接入医院过敏字典/药品知识库。
-ALLERGY_CLASS_MEMBERS: dict[str, list[str]] = {
-    "青霉素": [
-        "青霉素",
-        "青霉素V",
-        "苄星青霉素",
-        "阿莫西林",
-        "氨苄西林",
-        "哌拉西林",
-        "阿莫西林克拉维酸",
-        "哌拉西林他唑巴坦",
-    ],
-    "头孢": ["头孢", "头孢呋辛", "头孢曲松", "头孢他啶", "头孢克肟"],
-    "磺胺": ["磺胺", "复方磺胺甲噁唑", "磺胺甲噁唑"],
-}
-
-
-def _allergy_class_members(allergy: str) -> list[str]:
-    normalized_allergy = normalize_for_match(allergy)
-    for main, members in ALLERGY_CLASS_MEMBERS.items():
-        normalized_members = [normalize_for_match(item) for item in members]
-        if normalize_for_match(main) in normalized_allergy or any(
-            member in normalized_allergy for member in normalized_members if member
-        ):
-            return members
-    return [allergy]
+def _allergy_supported_by_dialogue(allergy: str, dialogue_text: str) -> bool:
+    """过敏原本身或其所属类别中的任一成员能在原文找到，即视为有依据。"""
+    if quote_matches_dialogue(allergy, dialogue_text):
+        return True
+    return any(
+        quote_matches_dialogue(member, dialogue_text)
+        for member in allergy_class_members(allergy)
+    )
 
 
 class RuleValidator:
@@ -144,7 +118,7 @@ class RuleValidator:
 
         for allergy in memory.allergies:
             normalized = normalize_for_match(allergy)
-            class_members = _allergy_class_members(allergy)
+            class_members = allergy_class_members(allergy)
             reflected = bool(normalized and normalized in normalized_allergy_text) or any(
                 normalize_for_match(member)
                 and normalize_for_match(member) in normalized_allergy_text
@@ -278,7 +252,7 @@ class RuleValidator:
         normalized = normalize_for_match(text)
         if not normalized:
             return []
-        targets = [name, *_CONDITION_ALIASES.get(name, [])]
+        targets = sorted(condition_equivalence_class(name))
         results: dict[tuple[int, int], bool] = {}
         for target_text in targets:
             target = normalize_for_match(target_text)
@@ -372,7 +346,7 @@ class RuleValidator:
         for index, allergy in enumerate(extraction.past_history.allergies):
             if not allergy or allergy.strip() in ignored:
                 continue
-            if not quote_matches_dialogue(allergy, dialogue_text):
+            if not _allergy_supported_by_dialogue(allergy, dialogue_text):
                 issues.append(
                     ValidationIssue(
                         field=f"past_history.allergies[{index}]",
@@ -422,9 +396,22 @@ def merge_llm_validation(
     rule_report: ValidationReport,
     llm_result: LLMValidationResult,
     validator_model: str,
+    *,
+    dialogue_text: str = "",
+    extraction: EMRExtraction | None = None,
 ) -> ValidationReport:
-    """把 LLM 校验结果并入规则报告，规则问题优先。"""
-    issues = list(rule_report.issues)
+    """把 LLM 校验结果并入规则报告。
+
+    规则问题优先：LLM 只能补充新问题，不能删除规则问题。LLM 对规则结论的
+    异议会先经过 ``apply_adjudications`` 的原文回溯与确定性复核：不删除规则
+    问题，只标记 ``disputed``；满足证据门槛且非高危字段时降一级严重度。
+    """
+    issues = apply_adjudications(
+        list(rule_report.issues),
+        llm_result,
+        dialogue_text=dialogue_text,
+        extraction=extraction,
+    )
     existing_keys = {(issue.field, issue.type) for issue in issues}
     existing_messages = {normalize_for_match(issue.message) for issue in issues}
 
@@ -441,6 +428,7 @@ def merge_llm_validation(
                 message=item.message,
                 source_quote=item.source_quote,
                 suggestion=item.suggestion or "请医生核对该处内容。",
+                source="llm",
             )
         )
         existing_keys.add(key)

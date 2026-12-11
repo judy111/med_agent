@@ -88,6 +88,21 @@ class ValidationIssue(BaseModel):
     message: str = Field(description="面向医生的中文说明")
     source_quote: str | None = Field(default=None, description="支持该判断的原文引用；没有则为空")
     suggestion: str | None = Field(default=None, description="建议处理方式")
+    source: Literal["rule", "tool", "llm"] = Field(
+        default="rule", description="问题来源：规则 / 工具 / LLM"
+    )
+    disputed: bool = Field(default=False, description="校验 Agent 是否对规则结论提出异议")
+    dispute_reason: str | None = Field(default=None, description="异议理由")
+    dispute_quote: str | None = Field(default=None, description="异议引用的原文")
+    dispute_quote_traceable: bool = Field(
+        default=False, description="异议反证是否能回溯到原文"
+    )
+    dispute_verified: bool = Field(
+        default=False, description="异议反证是否通过原文回溯与确定性复核"
+    )
+    original_severity: Severity | None = Field(
+        default=None, description="提出异议前的严重度，用于审计"
+    )
 
 
 class FieldDiff(BaseModel):
@@ -103,6 +118,27 @@ class FieldDiff(BaseModel):
     source_quote: str | None = None
     suggested_action: DiffAction = "keep"
     high_risk: bool = False
+    source: Literal["rule", "tool", "llm"] = "rule"
+    disputed: bool = False
+    dispute_reason: str | None = None
+    dispute_quote: str | None = None
+    dispute_quote_traceable: bool = False
+    dispute_verified: bool = False
+    original_severity: Severity | None = None
+
+
+def _recommended_action(diffs: list[FieldDiff]) -> RecommendedAction:
+    """汇总字段级动作：任何字段要求人工复核即人工复核，其次重抽，否则放行。
+
+    只看 ``suggested_action``，不额外要求 ``high_risk``。当前 ``_action_for_issue``
+    只会给高危字段 ``human_review``，所以行为等价；这样写是保守兜底，避免未来
+    出现非高危字段的人工复核动作时，在报告层被静默降级为 re_extract / pass。
+    """
+    if any(diff.suggested_action == "human_review" for diff in diffs):
+        return "human_review"
+    if any(diff.suggested_action == "re_extract" for diff in diffs):
+        return "re_extract"
+    return "pass"
 
 
 class ValidationReport(BaseModel):
@@ -153,6 +189,13 @@ class ValidationReport(BaseModel):
                 source_quote=issue.source_quote,
                 suggested_action=_action_for_issue(issue, _status_for_issue(issue)),
                 high_risk=is_high_risk_field(issue.field),
+                source=issue.source,
+                disputed=issue.disputed,
+                dispute_reason=issue.dispute_reason,
+                dispute_quote=issue.dispute_quote,
+                dispute_quote_traceable=issue.dispute_quote_traceable,
+                dispute_verified=issue.dispute_verified,
+                original_severity=issue.original_severity,
             )
             for issue in ordered
         ]
@@ -160,12 +203,7 @@ class ValidationReport(BaseModel):
         high_risk_unsupported = any(
             diff.high_risk and diff.suggested_action == "human_review" for diff in diffs
         )
-        if high_risk_unsupported:
-            recommended: RecommendedAction = "human_review"
-        elif any(diff.suggested_action == "re_extract" for diff in diffs):
-            recommended = "re_extract"
-        else:
-            recommended = "pass"
+        recommended = _recommended_action(diffs)
 
         return cls(
             verdict=verdict,
@@ -199,10 +237,30 @@ class LLMValidationIssue(BaseModel):
     suggestion: str | None = Field(default=None, description="建议处理方式")
 
 
+class RuleAdjudication(BaseModel):
+    """校验 Agent 对一条已知规则问题的裁决。"""
+
+    model_config = ConfigDict(extra="ignore")
+
+    field: str = Field(description="被裁决的字段路径，必须与规则问题一致")
+    rule_type: str = Field(description="被裁决的问题类型，如 dose_not_in_source")
+    verdict: Literal["agree", "disagree", "uncertain"] = Field(
+        default="uncertain", description="同意 / 不同意 / 无法判断"
+    )
+    counter_quote: str | None = Field(
+        default=None, description="不同意时引用的反证原文；必须逐字来自对话"
+    )
+    rationale: str = Field(default="", description="裁决理由")
+
+
 class LLMValidationResult(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     issues: list[LLMValidationIssue] = Field(
         default_factory=list,
         description="逐条核对后发现的问题；没有问题时返回空列表",
+    )
+    adjudications: list[RuleAdjudication] = Field(
+        default_factory=list,
+        description="对已知规则问题的逐条裁决；规则问题不在列表时返回空数组",
     )

@@ -103,6 +103,8 @@ _NUMBER_UNIT_RE = re.compile(
 _CN_NUMBER_UNIT_RE = re.compile(
     rf"([零〇一二两三四五六七八九十百千]+)\s*({_UNIT_ALTERNATION})"
 )
+_MASS_TO_MG = {"g": 1000.0, "mg": 1.0, "ug": 0.001}
+_DOSE_RE = re.compile(r"(\d+(?:\.\d+)?)\s*(mg|ug|g)", re.IGNORECASE)
 
 
 def to_halfwidth(text: str) -> str:
@@ -186,6 +188,24 @@ def normalize_for_match(text: str) -> str:
 
 def normalize_dose(dose: str | None) -> str:
     return normalize_for_match(dose or "")
+
+
+def extract_dose_values_mg(text: str | None) -> set[float]:
+    """抽取文本中的质量剂量并统一换算为 mg，用于跨单位比较。"""
+    normalized = normalize_medical_text(text or "")
+    values: set[float] = set()
+    for match in _DOSE_RE.finditer(normalized):
+        unit = match.group(2).lower()
+        values.add(round(float(match.group(1)) * _MASS_TO_MG[unit], 6))
+    return values
+
+
+def dose_matches_text(dose: str | None, text: str) -> bool:
+    """判断 dose（如 0.005g）是否以等价剂量出现在 text（如 5mg）中。"""
+    dose_values = extract_dose_values_mg(dose)
+    if not dose_values:
+        return False
+    return bool(dose_values & extract_dose_values_mg(text))
 
 
 def frequency_canonical(frequency: str | None) -> str:

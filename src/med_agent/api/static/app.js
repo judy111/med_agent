@@ -258,6 +258,99 @@ const conflictCategoryLabels = {
   surgery: "手术",
 };
 
+const fieldSegmentLabels = {
+  patient: "患者信息",
+  chief_complaint: "主诉",
+  present_illness: "现病史",
+  past_history: "既往史",
+  personal_history: "个人史",
+  family_history: "家族史",
+  physical_exam: "体格检查",
+  auxiliary_exams: "辅助检查",
+  record: "病历正文",
+  text: "内容",
+  duration: "病程",
+  summary: "摘要",
+  onset: "起病情况",
+  symptoms: "症状",
+  aggravating_factors: "加重因素",
+  relieving_factors: "缓解因素",
+  associated_symptoms: "伴随症状",
+  treatment_history: "治疗经过",
+  conditions: "疾病史",
+  present: "是否患病",
+  medications: "用药史",
+  name: "名称",
+  dose: "剂量",
+  frequency: "频次",
+  route: "给药途径",
+  surgeries: "手术史",
+  surgery_notes: "手术说明",
+  allergies: "过敏史",
+  allergy_notes: "过敏说明",
+  smoking: "吸烟史",
+  alcohol: "饮酒史",
+  other: "其他",
+  items: "条目",
+  relation: "关系",
+  condition: "疾病",
+  findings: "体征",
+  value: "数值",
+  notes: "备注",
+  result: "结果",
+  section: "段落",
+  evidence: "原文依据",
+  confidence: "置信度",
+};
+
+const fieldPathLabels = {
+  "chief_complaint.duration": "病程",
+  "past_history.medications.duration": "用药时长",
+  "record.medications": "药物扫描",
+};
+
+function fieldLabel(field) {
+  if (!field) return "";
+  const segments = String(field).split(".");
+  if (segments[0] === "record" && segments[1] === "section") {
+    return `病历正文 › 段落「${segments.slice(2).join(".")}」`;
+  }
+  const labels = [];
+  let prefix = "";
+  for (const segment of segments) {
+    const key = segment.replace(/\[\d+\]$/, "");
+    const path = prefix ? `${prefix}.${key}` : key;
+    labels.push(fieldPathLabels[path] || fieldSegmentLabels[key] || key);
+    prefix = path;
+  }
+  return labels.join(" › ");
+}
+
+function renderFieldRef(field) {
+  if (!field) return "";
+  return `<span class="field-ref" title="字段路径：${escapeHtml(field)}">
+    <span class="field-zh">${escapeHtml(fieldLabel(field))}</span>
+    <code class="field-name">${escapeHtml(field)}</code>
+  </span>`;
+}
+
+function renderFieldText(text, fields) {
+  if (!text) return "";
+  const known = [...new Set((fields || []).filter(Boolean))].sort(
+    (a, b) => b.length - a.length
+  );
+  let html = escapeHtml(text);
+  for (const field of known) {
+    const safe = escapeHtml(field);
+    if (!html.includes(safe)) continue;
+    html = html.split(safe).join(
+      `<span class="inline-field" title="字段路径：${safe}">` +
+        `${escapeHtml(fieldLabel(field))}<code class="field-name">${safe}</code></span>`
+    );
+  }
+  return html;
+}
+
 function renderIssues(issues, diffs) {
   if (!issues || !issues.length) {
     return `<div class="no-issues">规则、工具与 LLM 校验均未发现问题。仍请医生完成最终审核。</div>`;
@@ -272,6 +365,35 @@ function renderIssues(issues, diffs) {
       ? `<span class="tag action ${escapeHtml(diff.suggested_action)}">${escapeHtml(actionLabels[diff.suggested_action] || diff.suggested_action)}</span>`
       : "";
     const highRisk = diff && diff.high_risk ? `<span class="tag warn">高风险字段</span>` : "";
+    const sourceLabel = { rule: "规则", tool: "工具", llm: "LLM" }[issue.source] || issue.source;
+    const sourceTag = issue.source
+      ? `<span class="tag source ${escapeHtml(issue.source)}" title="问题来源：${escapeHtml(sourceLabel)}">${escapeHtml(sourceLabel)}</span>`
+      : "";
+    const disputeState = issue.dispute_verified
+      ? "反证已复核"
+      : issue.dispute_quote_traceable
+        ? "反证可回溯"
+        : "反证未通过";
+    const disputeTag = issue.disputed
+      ? `<span class="tag dispute ${issue.dispute_verified ? "verified" : ""}">LLM 异议 · ${disputeState}</span>`
+      : "";
+    const disputeHeading = issue.dispute_verified
+      ? "（反证已通过原文回溯与确定性复核）"
+      : issue.dispute_quote_traceable
+        ? "（反证可回溯，规则类型不支持自动复核）"
+        : "（反证未通过原文回溯）";
+    const severityShift =
+      issue.disputed && issue.original_severity && issue.original_severity !== issue.severity
+        ? `<span class="muted">严重度 ${escapeHtml(issue.original_severity)} → ${escapeHtml(issue.severity)}</span>`
+        : "";
+    const disputeDetail = issue.disputed
+      ? `<div class="dispute">
+          <strong>LLM 异议${disputeHeading}：</strong>
+          ${escapeHtml(issue.dispute_reason || "未提供理由")}
+          ${issue.dispute_quote ? `<div class="quote"><strong>反证原文：</strong>${escapeHtml(issue.dispute_quote)}</div>` : ""}
+          ${severityShift}
+        </div>`
+      : "";
     const quote = issue.source_quote
       ? `<div class="quote"><strong>原文：</strong>${escapeHtml(issue.source_quote)}</div>`
       : "";
@@ -281,12 +403,15 @@ function renderIssues(issues, diffs) {
     return `<div class="issue ${severity}">
       <div class="issue-head">
         <span class="sev ${severity}">${severity.toUpperCase()}</span>
-        <span class="field-path">${escapeHtml(issue.field || "")}</span>
+        ${renderFieldRef(issue.field)}
         ${type}
+        ${sourceTag}
         ${action}
         ${highRisk}
+        ${disputeTag}
       </div>
       <p>${escapeHtml(issue.message || "")}</p>
+      ${disputeDetail}
       ${suggestion}
       ${quote}
     </div>`;
@@ -391,7 +516,13 @@ function renderEMRResult(data) {
     ? `<div class="review-banner">
         <div>
           <strong>已转人工复核队列</strong>
-          <p>${escapeHtml(data.review_reason || "高风险字段需要人工确认")}</p>
+          <p>${renderFieldText(
+            data.review_reason || "高风险字段需要人工确认",
+            [
+              ...(validation.high_risk_fields || []),
+              ...(validation.diffs || []).map((diff) => diff.field),
+            ]
+          )}</p>
         </div>
         <div class="toolbar" style="margin:0">
           ${data.review_item_id ? `<span class="tag">#${escapeHtml(data.review_item_id)}</span>` : ""}
@@ -771,15 +902,36 @@ function renderReviewQueue(items) {
       rejected: "已驳回",
     }[item.status] || item.status;
     const highRisk = (item.high_risk_fields || []).map(
-      (field) => `<span class="tag warn">${escapeHtml(field)}</span>`
+      (field) => `<span class="tag warn field-tag" title="高风险字段：${escapeHtml(field)}">
+        <span>高风险 · ${escapeHtml(fieldLabel(field))}</span>
+        <code class="tag-code">${escapeHtml(field)}</code>
+      </span>`
     ).join("");
-    const diffs = (item.diffs || []).slice(0, 8).map((diff) => `
+    const diffs = (item.diffs || []).slice(0, 8).map((diff) => {
+      const sourceLabel = { rule: "规则", tool: "工具", llm: "LLM" }[diff.source] || diff.source;
+      const disputeHeading = diff.dispute_verified
+        ? "（反证已通过原文回溯与确定性复核）"
+        : diff.dispute_quote_traceable
+          ? "（反证可回溯，规则类型不支持自动复核）"
+          : "（反证未通过原文回溯）";
+      const dispute = diff.disputed
+        ? `<div class="dispute" style="flex-basis:100%">
+            <strong>LLM 异议${disputeHeading}：</strong>
+            ${escapeHtml(diff.dispute_reason || "未提供理由")}
+            ${diff.dispute_quote ? `<span class="muted">引用：${escapeHtml(diff.dispute_quote)}</span>` : ""}
+            ${diff.original_severity && diff.original_severity !== diff.severity ? `<span class="muted">严重度 ${escapeHtml(diff.original_severity)} → ${escapeHtml(diff.severity)}</span>` : ""}
+          </div>`
+        : "";
+      return `
       <div class="review-diff">
         <span class="sev ${escapeHtml(diff.severity)}">${escapeHtml(diff.severity).toUpperCase()}</span>
-        <span class="field-path">${escapeHtml(diff.field)}</span>
+        ${renderFieldRef(diff.field)}
         <span class="tag">${escapeHtml(actionLabels[diff.suggested_action] || diff.suggested_action)}</span>
+        ${diff.source ? `<span class="tag source ${escapeHtml(diff.source)}">${escapeHtml(sourceLabel)}</span>` : ""}
         <span>${escapeHtml(diff.reason)}</span>
-      </div>`).join("");
+        ${dispute}
+      </div>`;
+    }).join("");
     const evidence = item.guideline_evidence || {};
     const evidenceCitations = evidence.citations || [];
     const evidenceHtml = evidenceCitations.length
@@ -799,7 +951,10 @@ function renderReviewQueue(items) {
       <div class="result-head">
         <div>
           <span class="verdict ${item.status === "approved" ? "pass" : item.status === "rejected" ? "fail" : "review"}">${statusLabel}</span>
-          <h3>${escapeHtml(item.reason)}</h3>
+          <h3>${renderFieldText(item.reason, [
+            ...(item.high_risk_fields || []),
+            ...(item.diffs || []).map((diff) => diff.field),
+          ])}</h3>
           <div class="muted">${escapeHtml(item.created_at)} · scope=${escapeHtml(item.patient_scope || "无")} · case=${escapeHtml(item.case_id || "无")} · #${escapeHtml(item.item_id)}</div>
         </div>
       </div>

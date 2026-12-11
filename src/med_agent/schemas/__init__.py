@@ -18,6 +18,7 @@ from .emr import (
 )
 from .validation import (
     LLMValidationResult,
+    RuleAdjudication,
     ValidationIssue,
     ValidationReport,
 )
@@ -41,6 +42,7 @@ __all__ = [
     "PersonalHistory",
     "PhysicalExam",
     "PresentIllness",
+    "RuleAdjudication",
     "ValidationIssue",
     "ValidationReport",
     "parse_dialogue",

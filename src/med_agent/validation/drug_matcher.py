@@ -16,6 +16,7 @@ from ..config import get_settings
 from ..schemas.emr import Medication
 from ..schemas.validation import ValidationIssue
 from .numeric import (
+    dose_matches_text,
     frequency_canonical,
     frequency_variants,
     normalize_dose,
@@ -218,7 +219,11 @@ class DrugLexicon:
 
         if medication.dose:
             dose_norm = normalize_dose(medication.dose)
-            if dose_norm and dose_norm not in window:
+            if (
+                dose_norm
+                and dose_norm not in window
+                and not dose_matches_text(medication.dose, window)
+            ):
                 issues.append(
                     ValidationIssue(
                         field=f"{field_prefix}.dose",
