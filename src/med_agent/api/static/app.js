@@ -6,6 +6,7 @@ const state = {
   validation: null,
   mode: null,
   editing: false,
+  reviewItems: [],
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -882,7 +883,176 @@ async function loadSampleQuestions() {
   }
 }
 
+const REVIEW_EDITABLE_ROOTS = new Set([
+  "patient",
+  "chief_complaint",
+  "present_illness",
+  "past_history",
+  "personal_history",
+  "family_history",
+  "physical_exam",
+  "auxiliary_exams",
+]);
+
+function getByPath(root, path) {
+  let current = root;
+  for (const segment of String(path || "").split(".")) {
+    const match = segment.match(/^([A-Za-z_]+)(?:\[(\d+)\])?$/);
+    if (!match || current == null) return undefined;
+    const [, name, index] = match;
+    current = current[name];
+    if (index !== undefined) {
+      if (!Array.isArray(current)) return undefined;
+      current = current[Number(index)];
+    }
+    if (current === undefined) return undefined;
+  }
+  return current;
+}
+
+function reviewEditableFields(item) {
+  const seen = new Set();
+  const fields = [];
+  for (const diff of item.diffs || []) {
+    const field = diff.field || "";
+    if (!field || seen.has(field)) continue;
+    const root = field.split(".")[0].split("[")[0];
+    if (!REVIEW_EDITABLE_ROOTS.has(root)) continue;
+    if (getByPath(item.extraction, field) === undefined) continue;
+    seen.add(field);
+    fields.push(field);
+  }
+  return fields;
+}
+
+function renderReviewEditor(item) {
+  const fields = reviewEditableFields(item);
+  const rows = fields.map((field) => {
+    const value = getByPath(item.extraction, field);
+    let input;
+    if (typeof value === "boolean") {
+      input = `<select class="text-input" data-edit-field="${escapeHtml(field)}" data-edit-kind="bool">
+        <option value="true" ${value ? "selected" : ""}>是</option>
+        <option value="false" ${value ? "" : "selected"}>否</option>
+      </select>`;
+    } else if (value !== null && typeof value === "object") {
+      input = `<textarea class="draft-editor review-field-json" rows="3" data-edit-field="${escapeHtml(field)}" data-edit-kind="json">${escapeHtml(JSON.stringify(value, null, 2))}</textarea>`;
+    } else {
+      input = `<input class="text-input" type="text" data-edit-field="${escapeHtml(field)}" data-edit-kind="text" value="${escapeHtml(value ?? "")}">`;
+    }
+    const remove = /\[\d+\]$/.test(field)
+      ? `<label class="inline-check"><input type="checkbox" data-remove-field="${escapeHtml(field)}"> 删除此条</label>`
+      : "";
+    return `<div class="review-edit-row">
+      ${renderFieldRef(field)}
+      ${input}
+      ${remove}
+    </div>`;
+  }).join("");
+  return `<div class="review-editor-body">
+    <label class="field-label">病历草稿（可直接修改；只改字段时会按字段重新渲染）</label>
+    <textarea class="draft-editor review-markdown-editor" rows="12" data-review-markdown>${escapeHtml(item.record_markdown || "")}</textarea>
+    ${fields.length ? `<div class="review-edit-fields"><h4>字段修正</h4>${rows}</div>` : ""}
+    <label class="field-label">修改说明（可选）</label>
+    <input class="text-input" type="text" maxlength="500" data-review-note placeholder="如：核对原文后删除幻觉药物">
+    <div class="toolbar">
+      <button class="btn primary small" data-save-review="${escapeHtml(item.item_id)}" type="button">保存修改</button>
+      <span class="muted">保存后再批准或驳回；批准会使用修改后的抽取结果写回患者记忆。</span>
+    </div>
+  </div>`;
+}
+
+async function saveReviewEdits(itemId, container) {
+  const item = state.reviewItems.find((entry) => entry.item_id === itemId);
+  if (!item) return false;
+  const removals = new Set(
+    [...container.querySelectorAll("[data-remove-field]:checked")].map(
+      (input) => input.dataset.removeField
+    )
+  );
+  const updates = [];
+  let parseError = "";
+  container.querySelectorAll("[data-edit-field]").forEach((input) => {
+    const field = input.dataset.editField;
+    if (removals.has(field)) return;
+    const kind = input.dataset.editKind;
+    let value;
+    if (kind === "bool") {
+      value = input.value === "true";
+    } else if (kind === "json") {
+      try {
+        value = JSON.parse(input.value);
+      } catch (_) {
+        parseError = `字段 ${field} 的 JSON 格式不合法`;
+        return;
+      }
+    } else {
+      value = input.value;
+    }
+    const oldValue = getByPath(item.extraction, field);
+    if (JSON.stringify(value) !== JSON.stringify(oldValue)) {
+      updates.push({ field, op: "set", value });
+    }
+  });
+  for (const field of removals) updates.push({ field, op: "remove" });
+  if (parseError) {
+    showToast(parseError);
+    return false;
+  }
+
+  const markdownInput = container.querySelector("[data-review-markdown]");
+  const markdown = markdownInput ? markdownInput.value : null;
+  const markdownChanged = markdown !== null && markdown !== item.record_markdown;
+  if (!updates.length && !markdownChanged) {
+    showToast("没有检测到修改");
+    return false;
+  }
+  const noteInput = container.querySelector("[data-review-note]");
+  try {
+    await fetchJSON(`/api/review/${encodeURIComponent(itemId)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        record_markdown: markdownChanged ? markdown : undefined,
+        field_updates: updates,
+        note: noteInput ? noteInput.value : "",
+      }),
+    });
+    showToast("复核内容已保存");
+    await loadReviewQueue();
+    return true;
+  } catch (error) {
+    showToast(error.message);
+    return false;
+  }
+}
+
+function auditHistoryHtml(item) {
+  const audits = item.audits || [];
+  if (!audits.length) return "";
+  const actionLabels = { update: "修改内容", approve: "批准", reject: "驳回" };
+  const rows = audits.map((entry) => {
+    const changes = (entry.changes || []).map((change) => {
+      const label = `${fieldLabel(change.field)}`;
+      const action = change.operation === "remove"
+        ? "删除"
+        : `改为 ${JSON.stringify(change.new_value)}`;
+      return `${escapeHtml(label)}（${escapeHtml(change.field)}）${escapeHtml(action)}`;
+    }).join("；");
+    return `<div class="audit-row">
+      <span class="tag">${escapeHtml(actionLabels[entry.action] || entry.action)}</span>
+      <span class="muted">${escapeHtml(entry.actor)} · ${escapeHtml(entry.at)}</span>
+      ${entry.note ? `<div>${escapeHtml(entry.note)}</div>` : ""}
+      ${changes ? `<div class="muted">${changes}</div>` : ""}
+    </div>`;
+  }).join("");
+  return `<details class="trace-details">
+    <summary>审核记录（${audits.length}）</summary>
+    ${rows}
+  </details>`;
+}
+
 function renderReviewQueue(items) {
+  state.reviewItems = items || [];
   const container = $("#reviewQueue");
   const pending = (items || []).filter((item) => item.status === "pending").length;
   const count = $("#reviewCount");
@@ -943,9 +1113,17 @@ function renderReviewQueue(items) {
       : "";
     const actions = item.status === "pending"
       ? `<div class="toolbar" style="margin:8px 0 0">
+          <button class="btn ghost small" data-edit-review-id="${escapeHtml(item.item_id)}" type="button">编辑复核内容</button>
           <button class="btn primary small" data-review-id="${escapeHtml(item.item_id)}" data-decision="approved" type="button">批准并写入记忆</button>
           <button class="btn ghost small" data-review-id="${escapeHtml(item.item_id)}" data-decision="rejected" type="button">驳回</button>
         </div>`
+      : "";
+    const editor = item.status === "pending"
+      ? `<div class="review-editor" id="review-editor-${escapeHtml(item.item_id)}" hidden></div>`
+      : "";
+    const auditHtml = auditHistoryHtml(item);
+    const updatedMeta = item.updated_by
+      ? ` · 最近修改 ${escapeHtml(item.updated_by)} @ ${escapeHtml(item.updated_at || "")}`
       : "";
     return `<article class="review-item">
       <div class="result-head">
@@ -955,7 +1133,7 @@ function renderReviewQueue(items) {
             ...(item.high_risk_fields || []),
             ...(item.diffs || []).map((diff) => diff.field),
           ])}</h3>
-          <div class="muted">${escapeHtml(item.created_at)} · scope=${escapeHtml(item.patient_scope || "无")} · case=${escapeHtml(item.case_id || "无")} · #${escapeHtml(item.item_id)}</div>
+          <div class="muted">${escapeHtml(item.created_at)} · scope=${escapeHtml(item.patient_scope || "无")} · case=${escapeHtml(item.case_id || "无")} · #${escapeHtml(item.item_id)}${updatedMeta}</div>
         </div>
       </div>
       ${highRisk ? `<div class="mode-strip">${highRisk}</div>` : ""}
@@ -968,6 +1146,8 @@ function renderReviewQueue(items) {
         <summary>查看病历草稿</summary>
         <div class="md-body">${renderMarkdown(item.record_markdown || "")}</div>
       </details>
+      ${auditHtml}
+      ${editor}
       ${actions}
     </article>`;
   }).join("");
@@ -980,6 +1160,34 @@ function renderReviewQueue(items) {
     button.addEventListener("click", () => {
       $("#conflictPatientIdInput").value = button.dataset.conflictScope;
       switchTab("conflicts");
+    });
+  });
+  container.querySelectorAll("[data-edit-review-id]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const itemId = button.dataset.editReviewId;
+      const editor = document.getElementById(`review-editor-${itemId}`);
+      const item = state.reviewItems.find((entry) => entry.item_id === itemId);
+      if (!editor || !item) return;
+      if (!editor.hidden) {
+        editor.hidden = true;
+        button.textContent = "编辑复核内容";
+        return;
+      }
+      editor.innerHTML = renderReviewEditor(item);
+      editor.hidden = false;
+      button.textContent = "收起编辑器";
+      const saveButton = editor.querySelector("[data-save-review]");
+      if (saveButton) {
+        saveButton.addEventListener("click", async () => {
+          saveButton.disabled = true;
+          saveButton.textContent = "保存中…";
+          const saved = await saveReviewEdits(itemId, editor);
+          if (!saved) {
+            saveButton.disabled = false;
+            saveButton.textContent = "保存修改";
+          }
+        });
+      }
     });
   });
 }

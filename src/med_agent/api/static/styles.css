@@ -367,6 +367,77 @@ button, textarea, input {
   font-size: 12.5px;
 }
 
+.review-editor {
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid #c7d2fe;
+  border-radius: 9px;
+  background: #f8faff;
+}
+
+.review-editor-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.review-edit-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.review-edit-fields h4 {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: #334155;
+}
+
+.review-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.review-edit-row .text-input,
+.review-edit-row .draft-editor {
+  flex: 1 1 220px;
+  min-width: 160px;
+}
+
+.review-edit-row .review-field-json {
+  min-height: 82px;
+  max-height: 180px;
+}
+
+.review-editor .review-markdown-editor {
+  min-height: 260px;
+}
+
+.inline-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: #92400e;
+}
+
+.audit-row {
+  padding: 6px 8px;
+  border-bottom: 1px dashed var(--line);
+  font-size: 12.5px;
+}
+
+.audit-row:last-child {
+  border-bottom: none;
+}
+
 .tool-section {
   margin-bottom: 18px;
 }

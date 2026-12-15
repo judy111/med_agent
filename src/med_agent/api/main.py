@@ -32,13 +32,17 @@ from ..metrics import (
 )
 from ..rag.graph import get_rag_graph
 from ..rag.retriever import get_retriever
-from ..review import get_review_queue
+from ..review import ReviewQueueConflict, get_review_queue
+from ..review_edits import ReviewEditError, apply_field_updates
+from ..schemas.emr import EMRExtraction
+from ..schemas.review import ReviewFieldUpdate, ReviewItem
 from ..security import (
     Principal,
     actor_for,
     require_role,
     validate_rbac_settings,
 )
+from ..templates import render_emr
 
 logger = logging.getLogger(__name__)
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -86,8 +90,17 @@ class EMRGenerateResponse(BaseModel):
     model_label: str | None = None
 
 
+class ReviewUpdateRequest(BaseModel):
+    record_markdown: str | None = Field(default=None, max_length=100_000)
+    field_updates: list[ReviewFieldUpdate] = Field(default_factory=list, max_length=100)
+    note: str = Field(default="", max_length=500)
+
+
 class ReviewResolveRequest(BaseModel):
     decision: Literal["approved", "rejected"]
+    record_markdown: str | None = Field(default=None, max_length=100_000)
+    field_updates: list[ReviewFieldUpdate] = Field(default_factory=list, max_length=100)
+    note: str = Field(default="", max_length=500)
 
 
 class MemoryConflictResolveRequest(BaseModel):
@@ -322,6 +335,48 @@ def export_emr(
     )
 
 
+def _apply_review_update(
+    queue: Any,
+    item: ReviewItem,
+    request: ReviewUpdateRequest | ReviewResolveRequest,
+    *,
+    actor: str,
+) -> ReviewItem:
+    has_updates = bool(request.field_updates)
+    has_markdown = request.record_markdown is not None
+    if not has_updates and not has_markdown:
+        raise HTTPException(status_code=422, detail="没有需要保存的修改")
+
+    changes = []
+    extraction_payload = None
+    markdown = request.record_markdown
+    if has_updates:
+        try:
+            current = EMRExtraction.model_validate(item.extraction)
+            reviewed, changes = apply_field_updates(current, request.field_updates)
+        except ReviewEditError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=422, detail=f"当前抽取结构无法修改：{exc}"
+            ) from exc
+        extraction_payload = reviewed.model_dump(mode="json")
+        if markdown is None:
+            markdown = render_emr(reviewed)
+
+    updated = queue.update(
+        item.item_id,
+        extraction=extraction_payload,
+        record_markdown=markdown,
+        actor=actor,
+        note=request.note,
+        changes=changes,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="复核队列条目不存在")
+    return updated
+
+
 @app.get("/api/review/queue")
 def review_queue(
     _principal: ViewerPrincipal,
@@ -331,13 +386,48 @@ def review_queue(
     return {"items": items, "pending": sum(1 for item in items if item["status"] == "pending")}
 
 
+@app.patch("/api/review/{item_id}")
+def update_review(
+    item_id: str,
+    request: ReviewUpdateRequest,
+    principal: DoctorPrincipal,
+):
+    queue = get_review_queue()
+    item = queue.get(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="复核队列条目不存在")
+    if item.status != "pending":
+        raise HTTPException(status_code=409, detail="该复核条目已处理，不能再修改")
+    try:
+        updated = _apply_review_update(
+            queue, item, request, actor=actor_for(principal)
+        )
+    except ReviewQueueConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return {"item": updated.model_dump(mode="json")}
+
+
 @app.post("/api/review/{item_id}/resolve")
 def resolve_review(
     item_id: str,
     request: ReviewResolveRequest,
     principal: DoctorPrincipal,
 ):
-    item = get_review_queue().resolve(item_id, request.decision)
+    queue = get_review_queue()
+    item = queue.get(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="复核队列条目不存在")
+    if item.status != "pending":
+        raise HTTPException(status_code=409, detail="该复核条目已处理")
+    actor = actor_for(principal)
+    try:
+        if request.field_updates or request.record_markdown is not None:
+            item = _apply_review_update(queue, item, request, actor=actor)
+        item = queue.resolve(
+            item_id, request.decision, actor=actor, note=request.note
+        )
+    except ReviewQueueConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if item is None:
         raise HTTPException(status_code=404, detail="复核队列条目不存在")
     memory_result = None
@@ -346,7 +436,7 @@ def resolve_review(
             item.patient_scope,
             item.extraction,
             item.case_id,
-            actor=actor_for(principal),
+            actor=actor,
             source_type="doctor_approved",
         ).model_dump(mode="json")
         conflicts = memory_result.get("conflicts") or []

@@ -17,7 +17,7 @@
 2. **做法**：固定流程而不是自由 Agent。抽取只输出有原文 evidence 的字段，并给每个字段置信度；校验层先用确定性规则核对，再用独立 LLM 校验 Agent 做语义核对；编排层按风险分级——高风险字段直接人工，低风险字段才允许定向重抽一次。
 3. **RAG**：指南按章节切块，保留推荐等级/证据级别，默认只检索最新版本；BM25 + 可选向量 RRF 融合；检索置信度不足就拒答并展示候选片段，不拿模型内部知识补答案。
 4. **记忆**：按 patient_id 隔离，既往过敏/诊断只作为"历史约束"参与冲突检查，不作为本次事实来源；只有自动校验通过并定稿才写回。
-5. **结果**：163 个测试通过（含 pgserver 嵌入式 Postgres 集成测试、非超级用户 RLS、记忆冲突裁决、规则/LLM 冲突裁决）；30 条合成对话字段级 P/R/F1 = 0.990/1.000/0.995（mock 上限参考），伪造药物/错误剂量/伪造过敏拦截 30/30 × 3；纵向记忆评测召回 F1=1.000、冲突 3/3、重复写入 0、跨患者泄漏 0；LLM 调用链用本地假 OpenAI 服务回归，无需真实 Key。
+5. **结果**：174 个测试通过（含 pgserver 嵌入式 Postgres 集成测试、非超级用户 RLS、记忆冲突裁决、规则/LLM 冲突裁决）；30 条合成对话字段级 P/R/F1 = 0.990/1.000/0.995（mock 上限参考），伪造药物/错误剂量/伪造过敏拦截 30/30 × 3；纵向记忆评测召回 F1=1.000、冲突 3/3、重复写入 0、跨患者泄漏 0；LLM 调用链用本地假 OpenAI 服务回归，无需真实 Key。
 
 ### 0.3 面试官最想听到的三个词
 
@@ -34,7 +34,7 @@
 | 病历生成 | 对话解析 → 结构化抽取 8 个章节 → ICD-10 术语映射 → 模板渲染 → 医生编辑 → 导出 DOCX |
 | 校验与差异报告 | 确定性规则 + 药物相互作用工具 + 独立 LLM 校验 Agent，输出字段级差异报告（severity / type / source / suggested_action / high_risk / disputed），支持规则/LLM 冲突裁决 |
 | 条件编排 | 按差异报告路由：通过 / 定向重抽（≤1 轮、≤4 字段、只注入相关原文）/ 人工复核 |
-| 人工复核 | 高风险、重抽失败、工具不可用、记忆冲突入队；医生批准后才写回患者记忆 |
+| 人工复核 | 高风险、重抽失败、工具不可用、记忆冲突入队；医生可编辑草稿、修正抽取字段，批准后用修改后的结果写回患者记忆，全程审计 |
 | 指南 RAG | 章节切块、保留推荐等级/证据级别、最新版本过滤、BM25+向量 RRF、低置信度拒答、强制引用、患者背景适用性判断 |
 | 患者记忆 | 按 patient_id 隔离；召回既往过敏/诊断/用药作历史约束；定稿/批准后写回；过敏/诊断否认/停药冲突检测与裁决 |
 | 工程与运维 | RBAC、Prometheus 指标、告警、健康检查、迁移/清理脚本、离线 mock、全链路 trace |
@@ -1177,16 +1177,38 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 3. 独立 LLM 校验 Agent 只报告差异，不改写。
 4. 高风险字段和工具失败强制人工，人工终审后才能导出。
 
-### Q51. 人工复核队列包含什么？批准后发生什么？
+### Q51. 人工复核队列包含什么？医生能编辑吗？批准后发生什么？
 
-**一句话：包含原因、高风险字段、差异报告、病历草稿、抽取 JSON、患者 scope、指南参考；批准后写回患者记忆并定稿。**
+**一句话：复核以整份病历为单位，但支持编辑病历草稿和逐字段修正抽取结果；每次修改留审计，批准后用修改后的抽取结果写回患者记忆。**
 
-- 条目有 `item_id / created_at / status / patient_scope / case_id`。
-- 批准：`status=approved`，该条目的抽取结果写入患者 scope。
-- 驳回：`status=rejected`，不写回。
-- 生产可替换为数据库/工单系统，接口保持 `enqueue/list/get/resolve`。
+`ReviewItem` 包含：
 
-依据：`review.py:43-92`、`README.md:168-173`。
+- `item_id / created_at / status / patient_scope / case_id`
+- `reason / high_risk_fields / diffs`
+- `record_markdown`（当前病历草稿）与 `extraction`（当前抽取结果）
+- `original_record_markdown / original_extraction`：入队时的原始快照
+- `updated_at / updated_by`
+- `audits[]`：每次修改的操作人、时间、说明、字段旧值/新值
+- `guideline_evidence`
+
+编辑能力：
+
+- `PATCH /api/review/{item_id}`：保存 `record_markdown` 和/或 `field_updates`。
+- 字段路径白名单限定 8 个临床 section（`patient / chief_complaint / present_illness / past_history / personal_history / family_history / physical_exam / auxiliary_exams`），应用后用 `EMRExtraction` 重新校验。
+- 支持 `set` 和 `remove`（删除列表条目，如下架一个幻觉药物）。
+- 只改字段时，服务端按修改后的抽取结果重新渲染病历；同时传 `record_markdown` 时以医生编辑的草稿为准。
+- 只有 `pending` 条目可改；已批准/驳回返回 409。
+
+批准 / 驳回：
+
+- `POST /api/review/{item_id}/resolve`，可选携带 `field_updates / record_markdown / note`，先保存再决策。
+- **批准**：`status=approved`，用当前 `extraction`（即审核后的版本）写回患者 scope，再追加 `approve` 审计。
+- **驳回**：`status=rejected`，不写回，追加 `reject` 审计。
+- 仍是整份审批，不做“逐字段批准”；字段级粒度用于定位问题和修正内容。
+
+生产可替换为数据库/工单系统，接口保持 `enqueue/list/get/update/resolve`。
+
+依据：`schemas/review.py:27-79`、`review.py:96-173`、`review_edits.py:111-141`、`api/main.py:93-104,338-444`。
 
 ### Q52. 为什么不做诊断和处方？
 
@@ -1301,7 +1323,9 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 - `tests/test_pipeline.py` 覆盖完整病历生成。
 - `tests/test_agents.py` 覆盖合同、注册表、策略、协调器。
 - `tests/test_validation.py` 覆盖规则误报修复、LLM 异议裁决、证据门槛和降级策略。
-- 当前 163 个测试通过；Postgres 集成测试默认用 `pgserver` 启动临时实例，并用非超级用户 `med_app` 连接，验证 RLS 与冲突裁决。
+- `tests/test_review_edits.py` 覆盖复核字段修正、删除条目、非法路径/类型和结构校验。
+- `tests/test_api.py` 覆盖复核 PATCH、批准时写回修改后的抽取结果、审计和已处理条目 409。
+- 当前 174 个测试通过；Postgres 集成测试默认用 `pgserver` 启动临时实例，并用非超级用户 `med_app` 连接，验证 RLS 与冲突裁决。
 
 ### Q61. 当前并发/持久化有什么局限？
 
@@ -1331,7 +1355,7 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 - **质量评测（Eval-as-Code）**：30 条合成心血管对话基准（6 场景 × 5 变体，含口语否定/品牌药名/家属称谓挑战集），输出字段级 P/R/F1、clean 误报率、伪造药物/剂量/过敏注入拦截率（0.990/1.000/0.995、误报 0/30、拦截 90/90）；纵向记忆评测覆盖召回、冲突检出、幂等、跨患者隔离（F1=1.000、冲突 3/3、重复写入 0、泄漏 0）；本地假 OpenAI 兼容服务回归完整 LLM 调用链，无需真实 Key。
 
-- **工程可靠性**：163 项 pytest 全绿，覆盖 API、状态机、工具失败分支、安全、规则/LLM 冲突裁决与数据库集成（pgserver 嵌入式 PostgreSQL + 非超级用户验证 RLS）；工具统一 `ToolResult` 状态机与超时控制；LLM 调用前 token 预算校验，长对话抽取式压缩且证据轮次无条件保留；离线 mock 与 `ALLOW_MOCK_FALLBACK=false` 生产开关；迁移幂等，双写 → 影子读比对 → 按租户灰度切读，配置级回滚。
+- **工程可靠性**：174 项 pytest 全绿，覆盖 API、状态机、工具失败分支、安全、规则/LLM 冲突裁决与数据库集成（pgserver 嵌入式 PostgreSQL + 非超级用户验证 RLS）；工具统一 `ToolResult` 状态机与超时控制；LLM 调用前 token 预算校验，长对话抽取式压缩且证据轮次无条件保留；离线 mock 与 `ALLOW_MOCK_FALLBACK=false` 生产开关；迁移幂等，双写 → 影子读比对 → 按租户灰度切读，配置级回滚。
 
 边界：项目没有接 CI，所以表述用"可重复回归 / 可作为发布前门禁"，不要说"CI 自动门禁"；评测集是合成数据，不要说成临床验证。
 
@@ -1428,7 +1452,7 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 | 项目 | 数值 |
 |---|---|
-| 测试数 | 163 passed |
+| 测试数 | 174 passed |
 | 评测集 | 30 条合成对话（6 场景 × 5 变体） |
 | mock 字段级 P/R/F1 | 0.990 / 1.000 / 0.995 |
 | hard 子集 P/R/F1 | 0.948 / 0.779 / 0.855 |

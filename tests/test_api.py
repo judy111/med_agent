@@ -189,6 +189,174 @@ def test_review_queue_api_approve_writes_memory(
     assert "高血压" in store.recall("P-001").diagnoses
 
 
+def test_review_update_then_approve_writes_reviewed_memory(
+    monkeypatch, tmp_path, sample_extraction
+):
+    queue = ReviewQueue(tmp_path / "queue.json")
+    store = MemoryStore(tmp_path / "memory")
+    item = queue.enqueue(
+        reason="高风险字段",
+        record_markdown="# 原始草稿",
+        extraction=sample_extraction.model_dump(mode="json"),
+        diffs=[],
+        high_risk_fields=["past_history.conditions"],
+        patient_scope="P-EDIT",
+        case_id="case-edit",
+    )
+    monkeypatch.setattr("med_agent.api.main.get_review_queue", lambda: queue)
+    monkeypatch.setattr("med_agent.api.main.get_memory_store", lambda: store)
+
+    with TestClient(app) as client:
+        patched = client.patch(
+            f"/api/review/{item.item_id}",
+            json={
+                "field_updates": [
+                    {
+                        "field": "past_history.conditions[0].name",
+                        "value": "复核后高血压",
+                    }
+                ],
+                "note": "核对原文后修正诊断名",
+            },
+        )
+        assert patched.status_code == 200
+        updated = patched.json()["item"]
+        assert (
+            updated["extraction"]["past_history"]["conditions"][0]["name"]
+            == "复核后高血压"
+        )
+        assert "复核后高血压" in updated["record_markdown"]
+        assert (
+            updated["original_extraction"]["past_history"]["conditions"][0]["name"]
+            == "高血压"
+        )
+        assert updated["updated_by"] == "doctor"
+        assert updated["audits"][-1]["action"] == "update"
+
+        resolved = client.post(
+            f"/api/review/{item.item_id}/resolve",
+            json={"decision": "approved", "note": "同意"},
+        )
+        assert resolved.status_code == 200
+        resolved_item = resolved.json()["item"]
+        assert resolved_item["status"] == "approved"
+        assert [entry["action"] for entry in resolved_item["audits"]] == [
+            "update",
+            "approve",
+        ]
+
+    memory = store.recall("P-EDIT")
+    assert "复核后高血压" in memory.diagnoses
+    assert "高血压" not in memory.diagnoses
+
+
+def test_review_resolve_with_field_updates(monkeypatch, tmp_path, sample_extraction):
+    queue = ReviewQueue(tmp_path / "queue.json")
+    store = MemoryStore(tmp_path / "memory")
+    item = queue.enqueue(
+        reason="高风险字段",
+        record_markdown="# draft",
+        extraction=sample_extraction.model_dump(mode="json"),
+        diffs=[],
+        high_risk_fields=["past_history.medications"],
+        patient_scope="P-RESOLVE",
+        case_id="case-resolve",
+    )
+    monkeypatch.setattr("med_agent.api.main.get_review_queue", lambda: queue)
+    monkeypatch.setattr("med_agent.api.main.get_memory_store", lambda: store)
+
+    with TestClient(app) as client:
+        resolved = client.post(
+            f"/api/review/{item.item_id}/resolve",
+            json={
+                "decision": "approved",
+                "field_updates": [
+                    {"field": "past_history.medications[0]", "op": "remove"}
+                ],
+                "note": "删除原文未提及的药物",
+            },
+        )
+        assert resolved.status_code == 200
+        resolved_item = resolved.json()["item"]
+        assert len(resolved_item["extraction"]["past_history"]["medications"]) == 2
+        assert [entry["action"] for entry in resolved_item["audits"]] == [
+            "update",
+            "approve",
+        ]
+
+    memory = store.recall("P-RESOLVE")
+    assert "氨氯地平" not in memory.medications
+    assert "阿司匹林肠溶片" in memory.medications
+
+
+def test_review_update_rejects_invalid_field_and_resolved_item(
+    monkeypatch, tmp_path, sample_extraction
+):
+    queue = ReviewQueue(tmp_path / "queue.json")
+    item = queue.enqueue(
+        reason="高风险字段",
+        record_markdown="# draft",
+        extraction=sample_extraction.model_dump(mode="json"),
+        diffs=[],
+        high_risk_fields=[],
+        patient_scope=None,
+        case_id=None,
+    )
+    monkeypatch.setattr("med_agent.api.main.get_review_queue", lambda: queue)
+
+    with TestClient(app) as client:
+        invalid = client.patch(
+            f"/api/review/{item.item_id}",
+            json={
+                "field_updates": [
+                    {"field": "confidence.chief_complaint.text", "value": 0.1}
+                ]
+            },
+        )
+        assert invalid.status_code == 422
+        assert queue.get(item.item_id).extraction["patient"]["age"] == "58岁"
+
+        assert (
+            client.post(
+                f"/api/review/{item.item_id}/resolve",
+                json={"decision": "rejected"},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.patch(
+                f"/api/review/{item.item_id}",
+                json={"record_markdown": "# late edit"},
+            ).status_code
+            == 409
+        )
+
+
+def test_review_update_markdown_only(monkeypatch, tmp_path, sample_extraction):
+    queue = ReviewQueue(tmp_path / "queue.json")
+    item = queue.enqueue(
+        reason="高风险字段",
+        record_markdown="# draft",
+        extraction=sample_extraction.model_dump(mode="json"),
+        diffs=[],
+        high_risk_fields=[],
+        patient_scope=None,
+        case_id=None,
+    )
+    monkeypatch.setattr("med_agent.api.main.get_review_queue", lambda: queue)
+
+    with TestClient(app) as client:
+        patched = client.patch(
+            f"/api/review/{item.item_id}",
+            json={"record_markdown": "# 医生修订后的草稿", "note": "补充说明"},
+        )
+        assert patched.status_code == 200
+        updated = patched.json()["item"]
+        assert updated["record_markdown"] == "# 医生修订后的草稿"
+        assert updated["extraction"] == item.extraction
+        assert updated["original_record_markdown"] == "# draft"
+
+
 def test_validation_errors(sample_dialogue_text):
     with TestClient(app) as client:
         assert client.post("/api/emr/generate", json={"dialogue": ""}).status_code == 422

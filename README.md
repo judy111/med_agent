@@ -170,8 +170,9 @@ LLM 层：
 ### 6. 人工复核队列
 
 - 高风险差异、重抽失败、工具不可用会进入队列。
-- 队列条目包含：原因、高风险字段、差异报告、病历草稿、抽取 JSON、患者 scope。
-- UI 支持查看、批准（写入患者记忆）、驳回。
+- 队列条目包含：原因、高风险字段、差异报告、病历草稿、抽取 JSON、患者 scope、原始快照和审计记录。
+- UI 支持查看、编辑病历草稿、按字段修正抽取结果、批准（用修改后的抽取结果写入患者记忆）、驳回。
+- 每次修改记录操作人、时间、字段旧值/新值；只允许修改 `pending` 条目。
 - 生产可替换为数据库/工单系统。
 
 ### 7. 评估集
@@ -454,7 +455,7 @@ uv run python scripts/eval_memory.py --strict
 当前结果：
 
 ```text
-163 passed
+174 passed
 # Postgres 集成测试使用 pgserver 嵌入式实例，自动建表
 # 测试连接使用非超级用户 med_app，RLS 真正生效
 # 纵向记忆评测：3 患者 / 6 就诊，F1=1.000，冲突 3/3，重复写入 0，泄漏 0
@@ -551,12 +552,21 @@ curl -X POST http://127.0.0.1:8000/api/emr/generate \
 
 ```bash
 curl http://127.0.0.1:8000/api/review/queue
+# 保存复核修改：字段修正 + 可选病历草稿
+curl -X PATCH http://127.0.0.1:8000/api/review/<item_id> \
+  -H "Content-Type: application/json" \
+  -d '{"field_updates":[{"field":"past_history.medications[0].dose","value":"5mg"}],"note":"核对原文后修正"}'
+# 批准时写回修改后的抽取结果
 curl -X POST http://127.0.0.1:8000/api/review/<item_id>/resolve \
   -H "Content-Type: application/json" \
   -d '{"decision":"approved"}'
 ```
 
-每个条目包含 `guideline_evidence`：`query`、`low_confidence` 和 `citations`（指南名/年份/章节/页码/推荐等级/原文/来源链接）。它是复核参考，不改变 `status` 或定稿逻辑。
+- `PATCH` 只允许 `pending` 条目；`field_updates` 走白名单根节点并用 `EMRExtraction` 重新校验。
+- 只改字段时，服务端按修改后的抽取结果重新渲染病历草稿；同时传 `record_markdown` 时以医生的草稿为准。
+- `resolve` 也可以携带 `field_updates / record_markdown / note`，先保存再批准/驳回。
+- 条目保留 `original_extraction / original_record_markdown` 和 `audits`（操作人、时间、字段旧值/新值）供审计。
+- 每个条目包含 `guideline_evidence`：`query`、`low_confidence` 和 `citations`（指南名/年份/章节/页码/推荐等级/原文/来源链接）。它是复核参考，不改变 `status` 或定稿逻辑。
 
 ### 记忆冲突
 
