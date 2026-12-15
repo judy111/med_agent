@@ -67,6 +67,17 @@ class ReviewQueue:
     ) -> ReviewItem:
         with self._lock:
             items = self._read()
+            if case_id:
+                existing = next(
+                    (
+                        item
+                        for item in items
+                        if item.case_id == case_id and item.status == "pending"
+                    ),
+                    None,
+                )
+                if existing is not None:
+                    return existing
             item = ReviewItem(
                 item_id=uuid4().hex[:12],
                 created_at=_now(),

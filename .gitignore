@@ -25,6 +25,7 @@ data/exports/
 # Patient-scoped memory and human review queue (runtime PHI; never commit)
 src/med_agent/data/memory/
 src/med_agent/data/review_queue/
+src/med_agent/data/sessions/
 
 # OS
 .DS_Store

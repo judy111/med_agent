@@ -57,6 +57,7 @@ class RAGState(TypedDict, total=False):
     query: str
     patient_id: str | None
     patient_context: str
+    history_context: str
     rewritten_query: str
     top_k: int
     latest_only: bool

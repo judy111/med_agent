@@ -38,6 +38,7 @@
       <button class="tab" data-tab="rag">指南问答</button>
       <button class="tab" data-tab="review">复核队列 <span id="reviewCount" class="tab-count">0</span></button>
       <button class="tab" data-tab="conflicts">记忆冲突 <span id="conflictCount" class="tab-count">0</span></button>
+      <button class="tab" data-tab="sessions">处理会话 <span id="sessionCount" class="tab-count">0</span></button>
     </nav>
 
     <section id="panel-emr" class="panel active">
@@ -148,6 +149,37 @@
           </div>
         </div>
       </article>
+    </section>
+
+    <section id="panel-sessions" class="panel">
+      <div class="workspace">
+        <article class="card input-card">
+          <div class="card-head">
+            <div>
+              <h2>处理会话</h2>
+              <p class="hint">查看进行中、待复核与已完成的处理记录；刷新或断线后可恢复现场。</p>
+            </div>
+            <div class="toolbar" style="margin:0">
+              <button id="newSessionBtn" class="btn ghost small" type="button">新建会话</button>
+              <button id="refreshSessionsBtn" class="btn ghost small" type="button">刷新</button>
+            </div>
+          </div>
+          <div id="sessionList" class="review-queue">
+            <div class="empty-state">
+              <div class="empty-icon">🗂️</div>
+              <h2>还没有会话</h2>
+              <p>生成病历或在下方选择会话后会出现在这里。</p>
+            </div>
+          </div>
+        </article>
+        <article id="sessionDetail" class="card result-card">
+          <div class="empty-state">
+            <div class="empty-icon">🗂️</div>
+            <h2>选择一个会话</h2>
+            <p>点击左侧会话查看消息与流程状态摘要；进行中的病历会话可继续追加对话片段后生成。</p>
+          </div>
+        </article>
+      </div>
     </section>
 
     <div id="toast" class="toast" role="alert" hidden></div>

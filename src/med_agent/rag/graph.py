@@ -35,6 +35,7 @@ def _rewrite_node(state: RAGState) -> dict:
     return coordinator.rewrite(
         state.get("query") or "",
         state.get("patient_context") or "",
+        state.get("history_context") or "",
     )
 
 
@@ -85,6 +86,7 @@ def run_rag_query(
     latest_only: bool = True,
     patient_id: str | None = None,
     patient_context: str = "",
+    history_context: str = "",
 ) -> RAGState:
     return get_rag_graph().invoke(
         {
@@ -93,5 +95,6 @@ def run_rag_query(
             "latest_only": latest_only,
             "patient_id": patient_id,
             "patient_context": patient_context,
+            "history_context": history_context,
         }
     )

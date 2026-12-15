@@ -40,14 +40,21 @@ class GuidelineQACoordinator:
     def __init__(self, deps: RagDeps):
         self.deps = deps
 
-    def rewrite(self, query: str, patient_context: str = "") -> dict:
+    def rewrite(
+        self,
+        query: str,
+        patient_context: str = "",
+        history_context: str = "",
+    ) -> dict:
         started = time.perf_counter()
         query = (query or "").strip()
         rewritten = query
         detail = "使用原始查询"
         if not self.deps.settings.is_mock:
             try:
-                result = rewrite_query(self.deps, query, patient_context)
+                result = rewrite_query(
+                    self.deps, query, patient_context, history_context
+                )
             except (LLMUnavailableError, PromptBudgetError) as exc:
                 logger.warning("查询改写失败，使用原始查询：%s", exc)
                 result = None
@@ -57,7 +64,14 @@ class GuidelineQACoordinator:
                 candidate = str(result.output).strip().strip('"').strip("“”")
                 if candidate and len(candidate) <= 300:
                     rewritten = candidate
-                    detail = "LLM 查询改写（含患者背景）" if patient_context else "LLM 查询改写"
+                    if patient_context and history_context:
+                        detail = "LLM 查询改写（含患者背景与多轮上下文）"
+                    elif patient_context:
+                        detail = "LLM 查询改写（含患者背景）"
+                    elif history_context:
+                        detail = "LLM 查询改写（含多轮上下文）"
+                    else:
+                        detail = "LLM 查询改写"
                 else:
                     detail = "改写结果不合法，使用原始查询"
             else:
@@ -160,9 +174,10 @@ class GuidelineQACoordinator:
             context = context_result.output if context_result.ok else ""
             context_chars = len(context)
             query = state.get("query") or state.get("rewritten_query") or ""
+            history_context = state.get("history_context") or ""
             try:
                 composed = compose_answer(
-                    self.deps, query, context, patient_context
+                    self.deps, query, context, patient_context, history_context
                 )
             except (LLMUnavailableError, PromptBudgetError) as exc:
                 logger.warning("指南回答生成失败，退回检索摘录：%s", exc)

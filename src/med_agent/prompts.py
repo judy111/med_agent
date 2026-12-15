@@ -99,7 +99,7 @@ TARGETED_EXTRACTION_USER_TEMPLATE = """需要重抽的部分：{focus_section}
 
 请输出完整的 EMRExtraction，但只填写 {focus_section} 部分。"""
 
-RAG_REWRITE_SYSTEM_PROMPT = """把医生的口语化问题改写为适合心血管指南检索的短查询，保留疾病、药物、指标、目标值、人群等关键词。只输出改写后的查询，不要解释。"""
+RAG_REWRITE_SYSTEM_PROMPT = """把医生的口语化问题改写为适合心血管指南检索的短查询，保留疾病、药物、指标、目标值、人群等关键词。如果有最近对话，仅用于解析“那……呢”等指代，补全问题主语。只输出改写后的查询，不要解释。"""
 
 RAG_ANSWER_SYSTEM_PROMPT = """你是心血管内科指南检索助手。只能依据下方检索到的指南片段回答，不得使用片段之外的知识。
 
@@ -115,6 +115,9 @@ RAG_ANSWER_SYSTEM_PROMPT = """你是心血管内科指南检索助手。只能�
 9. 按给定 JSON Schema 输出 answer、used_citation_ids、insufficient_evidence。"""
 
 RAG_ANSWER_USER_TEMPLATE = """医生问题：{query}
+
+最近对话（仅用于理解追问指代，不是指南证据）：
+{history_context}
 
 患者背景（仅用于判断适用性，不是指南证据）：
 {patient_context}

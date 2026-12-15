@@ -342,6 +342,20 @@ RULE_DISPUTES_TOTAL = METRICS.counter(
     "LLM 对规则结论的异议数（按规则类型与裁决结果）",
     ("rule_type", "outcome"),
 )
+SESSION_EVENTS_TOTAL = METRICS.counter(
+    "med_agent_session_events_total",
+    "会话事件数（created / waiting_review / completed / rejected / deleted / expired_cleaned）",
+    ("event",),
+)
+SESSION_RESUME_TOTAL = METRICS.counter(
+    "med_agent_session_resume_total",
+    "复核后会话恢复结果（ok / error）",
+    ("outcome",),
+)
+SESSION_RESUME_LATENCY_MS = METRICS.histogram(
+    "med_agent_session_resume_latency_ms",
+    "复核后会话恢复耗时（毫秒）",
+)
 
 
 def reset_metrics() -> None:

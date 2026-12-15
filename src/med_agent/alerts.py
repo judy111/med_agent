@@ -14,7 +14,11 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from .config import Settings, get_settings
-from .metrics import MEMORY_RECALL_LATENCY_MS, MEMORY_RECALL_TOTAL
+from .metrics import (
+    MEMORY_RECALL_LATENCY_MS,
+    MEMORY_RECALL_TOTAL,
+    SESSION_RESUME_TOTAL,
+)
 
 Severity = Literal["warning", "critical"]
 
@@ -164,4 +168,59 @@ def evaluate_memory_alerts(
                 )
             )
 
+    return alerts
+
+
+def evaluate_session_alerts(
+    service: Any = None,
+    settings: Settings | None = None,
+) -> list[Alert]:
+    """评估会话运营告警：待复核积压与恢复失败率。"""
+    settings = settings or get_settings()
+    alerts: list[Alert] = []
+    if not settings.session_alert_enabled or not settings.session_enabled:
+        return alerts
+
+    if service is not None:
+        try:
+            stats = service.stats() or {}
+            waiting = int((stats.get("by_status") or {}).get("waiting_review", 0))
+        except Exception:  # noqa: BLE001
+            waiting = 0
+        if waiting > settings.session_waiting_review_alert_threshold:
+            alerts.append(
+                Alert(
+                    name="session_waiting_review_backlog",
+                    severity="warning",
+                    message=(
+                        f"待复核会话 {waiting} 个，超过阈值 "
+                        f"{settings.session_waiting_review_alert_threshold}"
+                    ),
+                    value=float(waiting),
+                    threshold=float(settings.session_waiting_review_alert_threshold),
+                )
+            )
+
+    samples = SESSION_RESUME_TOTAL.snapshot()
+    total = sum(samples.values())
+    outcome_index = SESSION_RESUME_TOTAL.label_names.index("outcome")
+    errors = sum(
+        value for key, value in samples.items() if key[outcome_index] == "error"
+    )
+    if total >= settings.session_resume_min_samples:
+        rate = errors / total
+        if rate > settings.session_resume_error_rate:
+            alerts.append(
+                Alert(
+                    name="session_resume_error_rate",
+                    severity="critical",
+                    message=(
+                        f"复核恢复失败率 {rate:.1%} 超过阈值 "
+                        f"{settings.session_resume_error_rate:.0%}"
+                        f"（{int(errors)}/{int(total)}）"
+                    ),
+                    value=round(rate, 4),
+                    threshold=settings.session_resume_error_rate,
+                )
+            )
     return alerts

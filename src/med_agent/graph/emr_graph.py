@@ -9,11 +9,14 @@
 from __future__ import annotations
 
 import operator
+import time
 from functools import lru_cache
 from typing import Annotated, TypedDict
 from uuid import uuid4
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 
 from ..agents.coordinators import (
     ExtractionCoordinator,
@@ -22,6 +25,7 @@ from ..agents.coordinators import (
     ResolutionCoordinator,
     TerminologyCoordinator,
     VerificationCoordinator,
+    trace_event,
 )
 from ..agents.deps import AgentDeps
 from ..agents.supervisor import CaseSupervisor
@@ -72,6 +76,7 @@ class EMRState(TypedDict, total=False):
     memory_write: dict | None
     prompt_version: str
     model_label: str
+    review_decision: str | None
     tool_events: Annotated[list[dict], operator.add]
     trace: Annotated[list[dict], operator.add]
 
@@ -187,6 +192,119 @@ def _human_review_node(state: EMRState) -> dict:
 
 
 @lru_cache(maxsize=1)
+def get_checkpointer():
+    """按配置返回 checkpointer：Postgres 持久化，否则进程内内存 saver。"""
+    settings = get_settings()
+    if settings.session_backend == "postgres":
+        return _build_postgres_checkpointer(settings)
+    return InMemorySaver()
+
+
+def _build_postgres_checkpointer(settings):
+    dsn = settings.session_db_url or settings.memory_db_url
+    if not dsn:
+        raise ValueError(
+            "SESSION_BACKEND=postgres 需要配置 SESSION_DB_URL 或 MEMORY_DB_URL"
+        )
+    try:
+        import psycopg
+        from langgraph.checkpoint.postgres import PostgresSaver
+        from psycopg.rows import dict_row
+    except ImportError as exc:  # pragma: no cover - 依赖可选包
+        raise RuntimeError(
+            "Postgres checkpointer 需要 langgraph-checkpoint-postgres 与 psycopg"
+        ) from exc
+    conn = psycopg.connect(
+        dsn,
+        autocommit=True,
+        prepare_threshold=0,
+        row_factory=dict_row,
+    )
+    saver = PostgresSaver(conn)
+    if getattr(settings, "session_checkpointer_setup", False):
+        saver.setup()
+    return saver
+
+
+def clear_graph_cache() -> None:
+    cache_clear = getattr(get_checkpointer, "cache_clear", None)
+    if cache_clear is not None:
+        cache_clear()
+    get_emr_graph.cache_clear()
+
+
+def _await_review_node(state: EMRState) -> dict:
+    """挂起等待人工复核；恢复时读取复核队列中的审核后结果。"""
+    started = time.perf_counter()
+    item_id = state.get("review_item_id")
+    resume_value = interrupt(
+        {
+            "type": "review_required",
+            "review_item_id": item_id,
+            "reason": state.get("review_reason"),
+        }
+    )
+    decision: str | None = None
+    if isinstance(resume_value, dict):
+        decision = resume_value.get("decision")
+    elif isinstance(resume_value, str):
+        decision = resume_value
+
+    queue = get_review_queue()
+    item = queue.get(item_id) if item_id else None
+    if item is not None and item.status in {"approved", "rejected"}:
+        decision = item.status
+    if decision not in {"approved", "rejected"}:
+        raise ValueError(f"无效的复核结论：{decision!r}")
+
+    if decision == "approved":
+        extraction = state["extraction"]
+        record = state.get("record_markdown") or ""
+        if item is not None and item.extraction:
+            extraction = EMRExtraction.model_validate(item.extraction)
+            if item.record_markdown:
+                record = item.record_markdown
+        if not record:
+            record = render_emr(extraction)
+        return {
+            "extraction": extraction,
+            "record_markdown": record,
+            "finalized": True,
+            "human_review_required": False,
+            "review_decision": "approved",
+            "branch": "human_review_approved",
+            "trace": [
+                trace_event(
+                    "emr.review_resume",
+                    "approved",
+                    "医生批准复核，使用审核后的抽取结果定稿",
+                    started,
+                )
+            ],
+        }
+    return {
+        "finalized": False,
+        "human_review_required": False,
+        "review_decision": "rejected",
+        "branch": "human_review_rejected",
+        "trace": [
+            trace_event(
+                "emr.review_resume",
+                "rejected",
+                "医生驳回复核，不写入患者记忆",
+                started,
+            )
+        ],
+    }
+
+
+def _route_after_review(state: EMRState) -> str:
+    if state.get("review_decision") == "approved":
+        return "approved"
+    return "rejected"
+
+
+@lru_cache(maxsize=1)
 def get_emr_graph():
     builder = StateGraph(EMRState)
     builder.add_node("preprocess", _preprocess_node)
@@ -200,6 +318,7 @@ def get_emr_graph():
     builder.add_node("fill_template", _fill_template_node)
     builder.add_node("memory_writeback", _memory_writeback_node)
     builder.add_node("human_review", _human_review_node)
+    builder.add_node("await_review", _await_review_node)
 
     builder.add_edge(START, "preprocess")
     builder.add_edge("preprocess", "memory_recall")
@@ -227,8 +346,29 @@ def get_emr_graph():
     )
     builder.add_edge("fill_template", "memory_writeback")
     builder.add_edge("memory_writeback", END)
-    builder.add_edge("human_review", END)
-    return builder.compile()
+    builder.add_edge("human_review", "await_review")
+    builder.add_conditional_edges(
+        "await_review",
+        _route_after_review,
+        {
+            "approved": "memory_writeback",
+            "rejected": END,
+        },
+    )
+    return builder.compile(checkpointer=get_checkpointer())
+
+
+def resume_emr_graph(
+    session_id: str,
+    *,
+    decision: str,
+    actor: str = "doctor",
+) -> EMRState:
+    """从人工复核挂起点恢复图；线程 ID 即会话 ID。"""
+    return get_emr_graph().invoke(
+        Command(resume={"decision": decision, "actor": actor}),
+        config={"configurable": {"thread_id": session_id}},
+    )
 
 
 def run_emr_graph(
@@ -237,10 +377,12 @@ def run_emr_graph(
     patient_id: str | None = None,
     case_id: str | None = None,
 ) -> EMRState:
+    case_id = case_id or uuid4().hex
     return get_emr_graph().invoke(
         {
             "dialogue_raw": raw_text,
             "patient_id": patient_id,
-            "case_id": case_id or uuid4().hex,
-        }
+            "case_id": case_id,
+        },
+        config={"configurable": {"thread_id": case_id}},
     )

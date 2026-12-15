@@ -23,11 +23,12 @@ dependencies = [
 [project.optional-dependencies]
 pdf = ["pymupdf>=1.24"]
 embeddings = ["openai>=1.40"]
-postgres = ["psycopg[binary]>=3.2", "psycopg_pool>=3.2"]
+postgres = ["psycopg[binary]>=3.2", "psycopg_pool>=3.2", "langgraph-checkpoint-postgres>=2.0"]
 
 [dependency-groups]
 dev = [
     "httpx>=0.27",
+    "langgraph-checkpoint-postgres>=2.0",
     "pgserver>=0.1.4",
     "psycopg[binary]>=3.2",
     "psycopg_pool>=3.2",

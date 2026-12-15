@@ -32,12 +32,17 @@ def rewrite_query(
     deps: RagDeps,
     query: str,
     patient_context: str = "",
+    history_context: str = "",
 ) -> ToolResult:
     user_prompt = f"医生问题：{query}"
     if patient_context:
         user_prompt = (
             f"患者背景（仅用于检索相关指南，不是指南证据）：{patient_context}\n"
             + user_prompt
+        )
+    if history_context:
+        user_prompt = (
+            f"最近对话（仅用于解析指代）：\n{history_context}\n" + user_prompt
         )
     return invoke(
         "query.rewrite",
@@ -74,10 +79,12 @@ def compose_answer(
     query: str,
     context: str,
     patient_context: str = "",
+    history_context: str = "",
 ) -> ToolResult:
     user_prompt = RAG_ANSWER_USER_TEMPLATE.format(
         query=query,
         patient_context=patient_context or "（未提供患者背景，按一般人群回答）",
+        history_context=history_context or "（无最近对话）",
         context=context,
     )
     return invoke(

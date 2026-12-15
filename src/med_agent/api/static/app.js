@@ -7,6 +7,9 @@ const state = {
   mode: null,
   editing: false,
   reviewItems: [],
+  sessions: [],
+  sessionDetail: null,
+  activeSessionId: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -663,15 +666,21 @@ async function generateEMR() {
   button.textContent = "生成中…";
   setLoading($("#emrResult"), "正在抽取 → 校验 → 按差异报告决定重抽或人工复核…");
   try {
+    const payload = {
+      dialogue,
+      patient_id: $("#patientIdInput").value.trim() || null,
+    };
+    if (state.activeSessionId) payload.session_id = state.activeSessionId;
     const data = await fetchJSON("/api/emr/generate", {
       method: "POST",
-      body: JSON.stringify({
-        dialogue,
-        patient_id: $("#patientIdInput").value.trim() || null,
-      }),
+      body: JSON.stringify(payload),
     });
     applyMode(data.mode);
     renderEMRResult(data);
+    if (data.session_id) {
+      state.activeSessionId = data.session_status === "active" ? data.session_id : null;
+      history.replaceState(null, "", `?session_id=${encodeURIComponent(data.session_id)}`);
+    }
     const conflicts = data.memory_write?.conflicts || [];
     if (conflicts.length) {
       showToast(`检测到 ${conflicts.length} 条记忆冲突，请查看“记忆冲突”`);
@@ -680,6 +689,8 @@ async function generateEMR() {
     } else {
       showToast("病历草稿已生成，请核对校验报告");
     }
+    await loadSessions();
+    if (data.session_id) await selectSession(data.session_id);
   } catch (error) {
     renderError($("#emrResult"), error.message);
     showToast(error.message);
@@ -1213,12 +1224,19 @@ async function resolveReviewItem(itemId, decision, button) {
       body: JSON.stringify({ decision }),
     });
     const conflicts = data.memory_write?.conflicts || [];
-    if (conflicts.length) {
+    if (data.resume_error) {
+      showToast(data.resume_error);
+    } else if (conflicts.length) {
       showToast(`已处理；检测到 ${conflicts.length} 条记忆冲突，请查看“记忆冲突”`);
     } else {
       showToast(decision === "approved" ? "已批准并写入患者记忆" : "已驳回");
     }
     await loadReviewQueue();
+    const currentId = state.sessionDetail?.session?.session_id;
+    if (data.session?.session_id && currentId === data.session.session_id) {
+      await selectSession(data.session.session_id);
+    }
+    await loadSessions();
   } catch (error) {
     showToast(error.message);
     button.disabled = false;
@@ -1335,6 +1353,173 @@ async function resolveMemoryConflict(conflictId, decision, button) {
   }
 }
 
+const sessionStatusLabels = {
+  active: "进行中",
+  waiting_review: "待复核",
+  completed: "已完成",
+  rejected: "已驳回",
+  expired: "已过期",
+};
+const sessionKindLabels = { emr: "病历", qa: "指南问答" };
+const sessionRoleLabels = { doctor: "医生", assistant: "助手", system: "系统" };
+
+function renderSessions(items) {
+  state.sessions = items || [];
+  const container = $("#sessionList");
+  const count = $("#sessionCount");
+  if (count) {
+    count.textContent = String(
+      (items || []).filter((item) => ["active", "waiting_review"].includes(item.status)).length
+    );
+  }
+  if (!items || !items.length) {
+    container.innerHTML = `<div class="empty-state">
+      <div class="empty-icon">🗂️</div>
+      <h2>还没有会话</h2>
+      <p>生成病历或在左侧新建会话后会出现在这里。</p>
+    </div>`;
+    return;
+  }
+  const currentId = state.sessionDetail?.session?.session_id || state.activeSessionId;
+  container.innerHTML = items.map((item) => {
+    const status = sessionStatusLabels[item.status] || item.status;
+    const kind = sessionKindLabels[item.kind] || item.kind;
+    const tone = item.status === "completed"
+      ? "pass"
+      : item.status === "rejected" || item.status === "expired"
+        ? "fail"
+        : "review";
+    return `<article class="session-item ${item.session_id === currentId ? "selected" : ""}" data-session-id="${escapeHtml(item.session_id)}">
+      <div>
+        <span class="verdict ${tone}">${escapeHtml(status)}</span>
+        <span class="tag">${escapeHtml(kind)}</span>
+        <strong>${escapeHtml(item.title || `会话 ${item.session_id.slice(0, 8)}`)}</strong>
+      </div>
+      <div class="muted">${escapeHtml(item.created_at)} · scope=${escapeHtml(item.patient_id || "无")} · #${escapeHtml(item.session_id.slice(0, 8))}${item.review_item_id ? ` · 复核 #${escapeHtml(item.review_item_id)}` : ""}</div>
+    </article>`;
+  }).join("");
+  container.querySelectorAll("[data-session-id]").forEach((node) => {
+    node.addEventListener("click", () => selectSession(node.dataset.sessionId));
+  });
+}
+
+function renderSessionMessage(message) {
+  const content = message.content || {};
+  const type = content.type || "";
+  let body = "";
+  if (type === "qa_answer") {
+    body = `<div class="md-body">${renderMarkdown(content.answer || "")}</div>${content.insufficient_evidence ? `<div class="muted">证据不足</div>` : ""}`;
+  } else if (type === "emr_result" || type === "emr_reextract") {
+    const record = content.record_markdown || "";
+    body = `<div class="muted">branch=${escapeHtml(content.branch || "")} · finalized=${content.finalized ? "true" : "false"}</div>`;
+    if (record) {
+      body += `<details class="trace-details"><summary>查看病历</summary><div class="md-body">${renderMarkdown(record)}</div></details>`;
+    }
+  } else if (typeof content.text === "string") {
+    const text = content.text.slice(0, 500);
+    body = `<div>${escapeHtml(text)}${content.text.length > 500 ? "…" : ""}</div>`;
+  } else if (typeof content.dialogue === "string") {
+    const text = content.dialogue.slice(0, 300);
+    body = `<div class="muted">${escapeHtml(text)}${content.dialogue.length > 300 ? "…" : ""}</div>`;
+  } else {
+    body = `<div class="muted">${escapeHtml(JSON.stringify(content).slice(0, 300))}</div>`;
+  }
+  return `<div class="session-message">
+    <div class="session-message-head">
+      <span class="tag">${escapeHtml(sessionRoleLabels[message.role] || message.role)}</span>
+      ${type ? `<span class="tag">${escapeHtml(type)}</span>` : ""}
+      <span class="muted">${escapeHtml(message.created_at || "")}</span>
+    </div>
+    ${body}
+  </div>`;
+}
+
+function renderSessionDetail(data) {
+  const container = $("#sessionDetail");
+  const session = data.session || {};
+  const messages = data.messages || [];
+  const status = sessionStatusLabels[session.status] || session.status;
+  const kind = sessionKindLabels[session.kind] || session.kind;
+  const summary = data.state_summary || {};
+  const summaryText = escapeHtml(JSON.stringify(summary, null, 2).slice(0, 3000));
+  const reviewBtn = session.status === "waiting_review" && session.review_item_id
+    ? `<div class="toolbar" style="margin:8px 0 0">
+        <button class="btn primary small" data-open-review="1" type="button">去复核队列处理</button>
+      </div>`
+    : "";
+  const messagesHtml = messages.length
+    ? messages.map(renderSessionMessage).join("")
+    : `<div class="muted">该会话还没有消息。</div>`;
+  container.innerHTML = `
+    <div class="result-head">
+      <div>
+        <span class="verdict ${session.status === "completed" ? "pass" : session.status === "rejected" || session.status === "expired" ? "fail" : "review"}">${escapeHtml(status)}</span>
+        <span class="tag">${escapeHtml(kind)}</span>
+        <h2>${escapeHtml(session.title || `会话 ${String(session.session_id || "").slice(0, 8)}`)}</h2>
+        <div class="muted">#${escapeHtml(session.session_id || "")} · scope=${escapeHtml(session.patient_id || "无")} · 创建于 ${escapeHtml(session.created_at || "")}</div>
+      </div>
+    </div>
+    ${reviewBtn}
+    <div class="session-messages">${messagesHtml}</div>
+    <details class="trace-details">
+      <summary>流程状态摘要</summary>
+      <pre class="session-summary">${summaryText}</pre>
+    </details>`;
+  container.querySelectorAll("[data-open-review]").forEach((button) => {
+    button.addEventListener("click", () => switchTab("review"));
+  });
+}
+
+async function loadSessions() {
+  const container = $("#sessionList");
+  try {
+    const data = await fetchJSON("/api/sessions?limit=50");
+    renderSessions(data.items || []);
+  } catch (error) {
+    renderError(container, error.message);
+  }
+}
+
+async function selectSession(sessionId) {
+  if (!sessionId) return;
+  const container = $("#sessionDetail");
+  setLoading(container, "正在加载会话…");
+  try {
+    const data = await fetchJSON(`/api/sessions/${encodeURIComponent(sessionId)}`);
+    state.sessionDetail = data;
+    const session = data.session || {};
+    if (session.kind === "emr" && session.status === "active") {
+      state.activeSessionId = sessionId;
+      if (session.patient_id) $("#patientIdInput").value = session.patient_id;
+      const messages = data.messages || [];
+      const fragments = messages
+        .filter((message) => message.content?.type === "dialogue_fragment")
+        .map((message) => message.content.text)
+        .filter(Boolean);
+      const lastDialogue = [...messages].reverse().find((message) => message.content?.type === "dialogue");
+      if (fragments.length) $("#dialogueInput").value = fragments.join("\n");
+      else if (lastDialogue?.content?.dialogue) $("#dialogueInput").value = lastDialogue.content.dialogue;
+      updateCharCount();
+      showToast("已切换到进行中的会话，可继续编辑对话并生成");
+    } else if (state.activeSessionId === sessionId) {
+      state.activeSessionId = null;
+    }
+    history.replaceState(null, "", `?session_id=${encodeURIComponent(sessionId)}`);
+    renderSessionDetail(data);
+    renderSessions(state.sessions);
+  } catch (error) {
+    renderError(container, error.message);
+    showToast(error.message);
+  }
+}
+
+function startNewSession() {
+  state.activeSessionId = null;
+  history.replaceState(null, "", window.location.pathname);
+  showToast("已取消当前会话，下次生成将创建新会话");
+  renderSessions(state.sessions);
+}
+
 function switchTab(name) {
   document.querySelectorAll(".tab").forEach((item) => {
     item.classList.toggle("active", item.dataset.tab === name);
@@ -1346,6 +1531,7 @@ function switchTab(name) {
   if (name === "conflicts" && $("#conflictPatientIdInput").value.trim()) {
     loadMemoryConflicts();
   }
+  if (name === "sessions") loadSessions();
 }
 
 function initTabs() {
@@ -1371,6 +1557,10 @@ function init() {
   $("#refreshQueueBtn").addEventListener("click", loadReviewQueue);
   $("#refreshConflictsBtn").addEventListener("click", () => loadMemoryConflicts());
   $("#loadConflictsBtn").addEventListener("click", () => loadMemoryConflicts());
+  const refreshSessions = $("#refreshSessionsBtn");
+  if (refreshSessions) refreshSessions.addEventListener("click", () => loadSessions());
+  const newSession = $("#newSessionBtn");
+  if (newSession) newSession.addEventListener("click", startNewSession);
   $("#conflictPatientIdInput").addEventListener("keydown", (event) => {
     if (event.key === "Enter") loadMemoryConflicts();
   });
@@ -1382,6 +1572,9 @@ function init() {
   loadHealth();
   loadSampleQuestions();
   loadReviewQueue();
+  loadSessions();
+  const initialSessionId = new URLSearchParams(window.location.search).get("session_id");
+  if (initialSessionId) selectSession(initialSessionId);
 }
 
 document.addEventListener("DOMContentLoaded", init);

@@ -97,6 +97,26 @@ class Settings(BaseSettings):
     memory_ttl_days: int = 0
     memory_encryption_key_id: str = ""
 
+    # 会话管理：json 为演示实现（checkpointer 进程内）；postgres 为生产实现。
+    session_enabled: bool = True
+    session_backend: Literal["json", "postgres"] = "json"
+    session_dir: Path = PACKAGE_DIR / "data" / "sessions"
+    session_db_url: str = ""
+    session_tenant_id: str = "default"
+    session_ttl_minutes: int = 30
+    session_max_lifetime_hours: int = 24
+    session_context_max_turns: int = 6
+    session_context_max_chars: int = 6000
+    session_encryption_key_id: str = ""
+    session_cleanup_interval_seconds: int = 300
+    # checkpointer 建表属于迁移动作，默认由 DBA/初始化脚本执行。
+    session_checkpointer_setup: bool = False
+    # 会话运营告警阈值。
+    session_alert_enabled: bool = True
+    session_waiting_review_alert_threshold: int = 50
+    session_resume_min_samples: int = 10
+    session_resume_error_rate: float = 0.05
+
     # API RBAC：viewer 只读 / doctor 可写与裁决 / admin 含运维指标。
     # 生产必须开启；key 格式见 security.parse_api_keys。
     rbac_enabled: bool = False

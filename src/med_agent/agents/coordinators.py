@@ -522,18 +522,30 @@ class ResolutionCoordinator:
     def __init__(self, deps: AgentDeps):
         self.deps = deps
 
-    def run(self, state: dict) -> dict:
+    def run(self, state: dict, *, fields: list[str] | None = None) -> dict:
         started = time.perf_counter()
         report: ValidationReport = state["validation"]
         extraction: EMRExtraction = state["extraction"]
         dialogue: Dialogue = state["dialogue"]
 
-        fields = [
-            diff.field
-            for diff in report.diffs
-            if diff.suggested_action == "re_extract" and not diff.high_risk
-        ]
-        fields = list(dict.fromkeys(fields))
+        if fields:
+            high_risk_fields = set(report.high_risk_fields) | {
+                diff.field for diff in report.diffs if diff.high_risk
+            }
+            requested = [
+                field
+                for field in fields
+                if self.deps.section_for_field(field) is not None
+                and field not in high_risk_fields
+            ]
+            fields = list(dict.fromkeys(requested))
+        else:
+            fields = [
+                diff.field
+                for diff in report.diffs
+                if diff.suggested_action == "re_extract" and not diff.high_risk
+            ]
+            fields = list(dict.fromkeys(fields))
         if not fields:
             return {
                 "reextract_failed": True,
@@ -578,9 +590,11 @@ class ResolutionCoordinator:
                 failed_sections.append(section)
                 continue
             issues = []
+            known_fields: set[str] = set()
             for diff in report.diffs:
                 if diff.field not in section_fields:
                     continue
+                known_fields.add(diff.field)
                 text = f"{diff.field}: {diff.reason}"
                 if diff.disputed and diff.dispute_quote:
                     status = "反证已通过原文回溯" if diff.dispute_verified else "反证未通过原文回溯"
@@ -589,6 +603,9 @@ class ResolutionCoordinator:
                         f"引用：{diff.dispute_quote}。请以原文为准重新核对。）"
                     )
                 issues.append(text)
+            for field in section_fields:
+                if field not in known_fields:
+                    issues.append(f"{field}: 医生要求基于原文重新核对")
             try:
                 candidate_result = tools.extract_targeted(
                     self.deps,

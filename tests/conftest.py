@@ -14,6 +14,7 @@ os.environ["APP_ENV"] = "test"
 _TEST_TMP = Path(tempfile.mkdtemp(prefix="med-agent-test-"))
 os.environ["MEMORY_DIR"] = str(_TEST_TMP / "memory")
 os.environ["REVIEW_QUEUE_PATH"] = str(_TEST_TMP / "review_queue" / "queue.json")
+os.environ["SESSION_DIR"] = str(_TEST_TMP / "sessions")
 
 import pytest
 
@@ -113,13 +114,12 @@ def postgres_admin_url(tmp_path_factory):
     except ImportError:
         pytest.skip("需要 MEMORY_TEST_DB_URL，或安装 pgserver 以启用本地集成测试")
 
-    schema = (
-        Path(__file__).resolve().parents[1] / "scripts" / "sql" / "001_memory.sql"
-    )
+    schema_dir = Path(__file__).resolve().parents[1] / "scripts" / "sql"
     base = tmp_path_factory.mktemp("pgserver")
     server = pgserver.get_server(base / "data", cleanup_mode="delete")
     try:
-        server.psql(schema.read_text(encoding="utf-8"))
+        for script in sorted(schema_dir.glob("*.sql")):
+            server.psql(script.read_text(encoding="utf-8"))
         _ensure_app_role(server.get_uri())
         yield server.get_uri()
     finally:
