@@ -1,6 +1,6 @@
 # 会话管理设计
 
-> 状态：设计稿（尚未实现）
+> 状态：已实现 S1–S4 核心能力（2026-12-15）；P2 审计回放等见文末“实现状态与差异”。
 > 关联：[短期记忆与会话状态](memory_production_plan.md#8-短期记忆与会话状态)、[Q43/Q44](interview_qa.md)、[分层架构](architecture.md)
 
 ## 1. 背景与现状
@@ -344,3 +344,24 @@ finalize_after_review：
 | 过期与待审冲突 | 待审条目不可随会话清理而丢失；会话过期只清过程态 |
 | 多 worker 与内存 saver | 内存 saver 仅用于单进程开发/测试；生产必须 Postgres saver |
 | 上下文预算 | 多轮历史纳入现有 token 预算体系，需同步验证 `LLM_MAX_PROMPT_TOKENS` 下 prompt 不超限 |
+
+
+## 17. 实现状态与差异（2026-12-15）
+
+### 已实现
+
+- **会话存储与数据模型**：`schemas/session.py`、`sessions.py`（`JsonSessionStore` / `InMemorySessionStore` / `PostgresSessionStore` + `SessionService`）、`scripts/sql/002_sessions.sql`（RLS）；配置项落在 `config.py`。
+- **流程状态持久化**：`graph/emr_graph.py` 接入 checkpointer（JSON 演示模式用 `InMemorySaver`，`SESSION_BACKEND=postgres` 用 `PostgresSaver`）；`thread_id = session_id`；`human_review` 入队后进入 `await_review` 节点 `interrupt()`，批准/驳回后通过 `resume_emr_graph()` 恢复，不重跑抽取/校验。
+- **复核闭环**：`ReviewQueue.enqueue` 按 `case_id` 幂等；`POST /api/review/{item_id}/resolve` 对 `waiting_review` 会话自动 resume，长期记忆统一在恢复后的 `memory_writeback` 节点按 `case_id` 幂等写回；无会话旧条目保留直接写回兼容路径；`GET /api/sessions` 触发等待复核补偿扫描。
+- **API**：`/api/sessions` 创建/列表/详情/改名/软删、`/api/sessions/{id}/dialogue` 分片、`/generate` 生成、`/reextract` 字段级重抽（显式字段仅允许非高风险字段）、`/api/emr/generate` 可选 `session_id/version`、`/api/guidelines/query` 可选 `session_id` 多轮历史。
+- **权限与生命周期**：RBAC + owner 校验、患者绑定不可变、`version` 乐观锁、TTL 惰性过期 + 后台定时清理、软删后清理消息与 checkpoint。
+- **前端与观测**：`app.js` 新增“处理会话”页签（列表、详情、恢复 active 会话、刷新保留 URL `session_id`）；会话事件/恢复指标、Prometheus 统计、`/api/sessions/alerts` 运营告警。
+- **测试**：`tests/test_sessions.py`、`tests/test_api_sessions.py`、`tests/test_session_postgres.py`（含 Postgres checkpointer 重建图后恢复测试）；全量 194 passed。
+
+### 与设计稿的差异 / 尚未实现
+
+- **Postgres checkpointer 建表**：属迁移动作，默认不自动执行；需管理员运行 `scripts/setup_checkpointer.py`，或显式设置 `SESSION_CHECKPOINTER_SETUP=true`（连接需有建表权限）。
+- **静态加密**：`SESSION_ENCRYPTION_KEY_ID` 为配置占位，未实现应用层列加密；生产依赖 TDE/磁盘加密或自定义 saver serde。
+- **审计表**：尚未建独立 `session_audit` 表；当前审计信息保存在 `session_message.state_ref`、复核队列 `audits` 与日志中。
+- **幂等键**：`Idempotency-Key` 请求头去重未实现；由 `version` 乐观锁、`turn_index` 唯一约束和复核队列 409 覆盖主要并发场景。
+- **P2 能力**：完整 trace 回放、导出会话审计报告、多医生协作尚未实现；`PATCH /api/sessions/{id}` 仅支持改标题与版本校验。

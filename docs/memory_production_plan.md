@@ -345,6 +345,7 @@ score = 0.45 * similarity(query, item)
 - `thread_id = case_id`；人工复核前 `interrupt()`，批准后恢复原 thread，不重新生成。
 - Checkpointer 表含 PHI，同样需要加密、访问控制和定期清理。
 - 只有定稿或批准的抽取结果才能写入长期记忆；未验证的对话轮次永不自动晋升。
+- **实现状态（2026-12）**：已按 [会话管理设计](session_design.md) 落地会话 CRUD、checkpointer + `interrupt()`/resume、TTL 清理与消息缓冲；Redis 缓冲尚未启用，当前使用 `session_message` 表。
 
 ---
 

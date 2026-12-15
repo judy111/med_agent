@@ -455,7 +455,7 @@ uv run python scripts/eval_memory.py --strict
 当前结果：
 
 ```text
-174 passed
+194 passed
 # Postgres 集成测试使用 pgserver 嵌入式实例，自动建表
 # 测试连接使用非超级用户 med_app，RLS 真正生效
 # 纵向记忆评测：3 患者 / 6 就诊，F1=1.000，冲突 3/3，重复写入 0，泄漏 0
@@ -567,6 +567,25 @@ curl -X POST http://127.0.0.1:8000/api/review/<item_id>/resolve \
 - `resolve` 也可以携带 `field_updates / record_markdown / note`，先保存再批准/驳回。
 - 条目保留 `original_extraction / original_record_markdown` 和 `audits`（操作人、时间、字段旧值/新值）供审计。
 - 每个条目包含 `guideline_evidence`：`query`、`low_confidence` 和 `citations`（指南名/年份/章节/页码/推荐等级/原文/来源链接）。它是复核参考，不改变 `status` 或定稿逻辑。
+
+### 处理会话（可恢复流程）
+
+```bash
+# 新建会话（kind=emr|qa；也可直接 /api/emr/generate 不传 session_id 自动新建）
+curl -X POST http://127.0.0.1:8000/api/sessions   -H "Content-Type: application/json" -d '{"kind":"emr","patient_id":"P-DEMO"}'
+# 长对话分片录入
+curl -X POST http://127.0.0.1:8000/api/sessions/<session_id>/dialogue   -H "Content-Type: application/json" -d '{"dialogue":"医生：……"}'
+curl -X POST http://127.0.0.1:8000/api/sessions/<session_id>/generate   -H "Content-Type: application/json" -d '{}'
+# 会话列表 / 详情（详情含消息与流程状态摘要）
+curl "http://127.0.0.1:8000/api/sessions?patient_id=P-DEMO"
+curl http://127.0.0.1:8000/api/sessions/<session_id>
+```
+
+- 生成进入人工复核时图在 `await_review` 节点 `interrupt()` 挂起，会话状态为 `waiting_review`；批准/驳回后 `resolve` 自动从原 thread 恢复，不重新调用抽取/校验模型，批准后的抽取结果在恢复流程中写回患者记忆。
+- 会话内修订：`POST /api/sessions/<session_id>/reextract` 支持指定字段重抽（高风险字段不会进入自动重抽）。
+- 多轮指南问答：`/api/guidelines/query` 传 `session_id`（`kind=qa` 会话）时携带最近轮次历史做指代消解；患者背景仍只作适用性参考。
+- 会话是短期过程态，不会自动写入患者长期记忆；只有定稿/批准结果才写回。
+- Postgres 后端：执行 `scripts/sql/002_sessions.sql`，并由管理员运行 `scripts/setup_checkpointer.py` 初始化 checkpointer 表。
 
 ### 记忆冲突
 
@@ -699,7 +718,7 @@ scripts/
 
 - **审核闭环**：当前复核队列是本地 JSON 文件，缺少登录、角色权限、审核签名、审计日志；导出接口本身不做权限校验。
 - **记忆/队列持久化**：演示用 JSON 文件，生产建议 Redis/Postgres + 加密 + TTL。
-- **LangGraph 检查点**：当前使用内存执行，没有持久化会话；多用户/可恢复流程建议 Postgres checkpointer。
+- **会话持久化**：会话管理已实现（见 [会话管理设计](docs/session_design.md)）；`SESSION_BACKEND=json` 时元数据落 JSON、checkpointer 为进程内 `InMemorySaver`，多进程/重启恢复需切 `SESSION_BACKEND=postgres`、执行 `scripts/sql/002_sessions.sql` 与 `scripts/setup_checkpointer.py`。
 - **分层当前形态**：L2 仍以串行工具调用为主，section 并行扇出和 LLM planner 尚未启用；增加前建议先做 shadow 对比。
 - **指南语料**：仅 3 份演示摘录；生产需要医院授权的最新版指南，并做解析质量抽检。
 - **向量/重排**：默认 BM25；向量检索需配置 embedding，bge-reranker 尚未接入。

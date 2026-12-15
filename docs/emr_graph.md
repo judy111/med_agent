@@ -8,9 +8,9 @@
 `graph/emr_graph.py` 是整个 **EMR 生成流程的总调度模块**：把"对话 → 抽取 → 校验 → 定稿 / 重抽 / 人工复核"固定成一张确定性状态机。它负责五件事：
 
 1. **定义共享状态** `EMRState`：在节点之间传递对话、抽取结果、校验报告、复核信息和 `trace`；
-2. **定义 11 个阶段节点**：每个节点只是薄适配器，构造 `AgentDeps` 后调用 `agents/coordinators.py` 里的 L1 协调器；
+2. **定义 12 个阶段节点**：每个节点只是薄适配器，构造 `AgentDeps` 后调用 `agents/coordinators.py` 里的 L1 协调器；
 3. **定义边和条件分支**：静态边固定主链，条件边调用 L0 `CaseSupervisor` 决定 `pass` / `re_extract` / `human_review`；
-4. **编译并缓存图**：`get_emr_graph()` 配合 `@lru_cache`，启动时建图一次，后续请求复用；
+4. **编译并缓存图**：`get_emr_graph()` 配合 `@lru_cache`，启动时建图一次并挂载 checkpointer，后续请求复用；
 5. **提供便捷入口** `run_emr_graph()`，供脚本和测试直接跑完整流程。
 
 它**不负责**这些：
@@ -43,7 +43,8 @@ flowchart TD
     targeted_reextract["targeted_reextract · 定向重抽<br/><small>只重抽非高风险字段，最多 1 轮</small>"]
     fill_template["fill_template · 模板定稿<br/><small>校验通过，生成最终病历</small>"]
     memory_writeback["memory_writeback · 记忆写回<br/><small>把新增诊断/过敏/用药写回患者 scope</small>"]
-    human_review["human_review · 人工复核<br/><small>附指南证据后写入复核队列</small>"]
+    human_review["human_review · 人工复核入队<br/><small>附指南证据后写入复核队列</small>"]
+    await_review["await_review · 等待复核<br/><small>interrupt() 挂起，等待医生审批</small>"]
 
     preprocess --> memory_recall
     memory_recall --> extract
@@ -63,14 +64,17 @@ flowchart TD
 
     fill_template --> memory_writeback
     memory_writeback --> END([END])
-    human_review --> END
+    human_review --> await_review
+    await_review --> route_review{"复核结论<br/><small>resume 后路由</small>"}
+    route_review -->|"approved（批准）"| memory_writeback
+    route_review -->|"rejected（驳回）"| END
 
     classDef l1 fill:#eef4ff,stroke:#7a9cc6,color:#1f3b57
     classDef l0 fill:#fff1f0,stroke:#d48888,color:#7a2e2e
     classDef terminal fill:#eefaf0,stroke:#7fbf8f,color:#245c33
 
-    class preprocess,memory_recall,extract,normalize_terms,build_draft,validate_rules,validate_llm,targeted_reextract,fill_template,memory_writeback,human_review l1
-    class route_validation,route_reextract l0
+    class preprocess,memory_recall,extract,normalize_terms,build_draft,validate_rules,validate_llm,targeted_reextract,fill_template,memory_writeback,human_review,await_review l1
+    class route_validation,route_reextract,route_review l0
     class START,END terminal
 ```
 
@@ -110,7 +114,8 @@ flowchart TD
 | `targeted_reextract` | `ResolutionCoordinator.run` | 仅对非高风险 `re_extract` 字段做有界定向重抽 | `emr.targeted_reextract` |
 | `fill_template` | `FinalizationCoordinator.render(finalize=True)` | 校验通过，渲染最终病历，`branch=pass` | `emr.fill_template` |
 | `memory_writeback` | `FinalizationCoordinator.writeback` | 定稿后把新增诊断/过敏/用药写回患者 scope | `emr.memory_writeback` |
-| `human_review` | `FinalizationCoordinator.human_review` | 自动检索指南证据、渲染草稿并写入人工复核队列 | `emr.human_review` |
+| `human_review` | `FinalizationCoordinator.human_review` | 自动检索指南证据、渲染草稿并写入人工复核队列（按 `case_id` 幂等） | `emr.human_review` |
+| `await_review` | `_await_review_node` | `interrupt()` 挂起；恢复后读取复核队列中的审核结果，批准则用审核后抽取定稿并走记忆写回，驳回则结束 | `emr.review_resume` |
 
 所有节点都是薄适配器：节点函数只构造 `AgentDeps`、调用 L1 协调器、返回 state 补丁；业务逻辑在 `agents/coordinators.py`。
 
@@ -123,7 +128,7 @@ START → preprocess → memory_recall → extract → normalize_terms → build
       → validate_rules → validate_llm
 
 fill_template → memory_writeback → END
-human_review → END
+human_review → await_review →（条件路由）approved → memory_writeback → END / rejected → END
 ```
 
 ### 3.2 条件边
@@ -132,6 +137,7 @@ human_review → END
 | --- | --- | --- |
 | `validate_llm` | `_route_after_validation` → `CaseSupervisor.next_after_validation` | `fill_template`（pass） / `targeted_reextract`（re_extract） / `human_review`（human_review） |
 | `targeted_reextract` | `_route_after_reextract` → `CaseSupervisor.next_after_reextract` | `normalize_terms`（retry，重新走校验） / `human_review`（human_review） |
+| `await_review` | `_route_after_review` | `memory_writeback`（approved） / `END`（rejected） |
 
 对应代码位置：`emr_graph.py:208-224`。
 
@@ -177,7 +183,7 @@ targeted_reextract（reextract_round: 0 → 1）
 | --- | --- |
 | 输入 | `dialogue_raw`、`patient_id`、`case_id` |
 | 中间状态 | `dialogue`、`memory`、`memory_context`、`extraction`、`term_mappings`、`drug_interaction_findings`、`validation`、`record_markdown`、`reextract_round`、`reextract_failed`、`reextract_fields`、`reextract_context_info` |
-| 最终结果 | `branch`、`finalized`、`human_review_required`、`review_reason`、`review_item_id`、`memory_write`、`prompt_version`、`model_label` |
+| 最终结果 | `branch`、`finalized`、`human_review_required`、`review_reason`、`review_item_id`、`review_decision`、`memory_write`、`prompt_version`、`model_label` |
 | 累加器 | `trace`、`tool_events`（`Annotated[list, operator.add]`，节点追加而不是覆盖） |
 
 ## 6. 与 README 核心流程图的差异
@@ -187,7 +193,7 @@ README 的"核心流程"是业务概念图，与代码主链基本一一对应�
 1. **`preprocess` + `memory_recall`** 在 README 中合并为"对话解析 + 患者 scope 记忆召回"一个框。
 2. **重抽回路**：README 画成 `定向重抽 → 渲染草稿`；代码实际回到 `normalize_terms`，即重抽后还会重新做 ICD-10、渲染、规则校验和 LLM 校验。
 3. **指南 RAG 分支**不属于本图，它是 `rag/graph.py` 的独立图，由 `POST /api/guidelines/query` 触发，与 EMR 状态机没有边相连。
-4. "医生批准/驳回"不是图节点，而是复核队列的 API 操作：`POST /api/review/{item_id}/resolve`。
+4. **人工复核恢复**：`POST /api/review/{item_id}/resolve` 落库后触发服务端 `resume`，通过 `Command(resume=...)` 让 `await_review` 继续执行；批准后复用 `memory_writeback` 节点写回患者记忆。
 
 ## 7. 如何观察实际执行路径
 
@@ -217,4 +223,6 @@ for t in r['trace']:
 - `src/med_agent/agents/policy.py`：L0 确定性路由策略
 - `src/med_agent/agents/supervisor.py`：`CaseSupervisor` 门面
 - `src/med_agent/agents/tools.py`：L2 原子工具与注册
+- `src/med_agent/sessions.py`：会话元数据/消息存储与 TTL 清理
+- `docs/session_design.md`：会话管理与人工复核恢复设计
 - `docs/architecture.md`：分层架构设计说明

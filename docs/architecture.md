@@ -105,13 +105,14 @@ LLM-backed tool 的内部流程固定，不能自主选择其他工具；自治�
 - `tests/test_context.py`：压缩与证据保留；
 - `tests/test_orchestration.py`：条件路由与人工复核；
 - `tests/test_pipeline.py` / `tests/test_rag.py`：端到端行为；
+- `tests/test_sessions.py` / `tests/test_api_sessions.py` / `tests/test_session_postgres.py`：会话存储、复核恢复、分片/重抽、多轮问答与 Postgres checkpointer；
 - `scripts/test_llm_path.py`：本地假 OpenAI 兼容服务验证真实调用路径。
 
 ## 8. 后续扩展
 
 - 可选 LLM planner：只输出结构化提案，由确定性策略校验；
 - 抽取 section 并行扇出：`Send` + 确定性合并，先做 shadow 对比；
-- Checkpointer + `interrupt()`：人工复核可恢复（设计见 [会话管理设计](session_design.md)）；
+- Checkpointer + `interrupt()`：人工复核挂起与恢复已实现，会话管理见 [会话管理设计](session_design.md)；
 - 每工具预算/超时配置化；
 - RAG 重排、claim-level 引用校验。
 

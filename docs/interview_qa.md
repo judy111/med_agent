@@ -17,7 +17,7 @@
 2. **做法**：固定流程而不是自由 Agent。抽取只输出有原文 evidence 的字段，并给每个字段置信度；校验层先用确定性规则核对，再用独立 LLM 校验 Agent 做语义核对；编排层按风险分级——高风险字段直接人工，低风险字段才允许定向重抽一次。
 3. **RAG**：指南按章节切块，保留推荐等级/证据级别，默认只检索最新版本；BM25 + 可选向量 RRF 融合；检索置信度不足就拒答并展示候选片段，不拿模型内部知识补答案。
 4. **记忆**：按 patient_id 隔离，既往过敏/诊断只作为"历史约束"参与冲突检查，不作为本次事实来源；只有自动校验通过并定稿才写回。
-5. **结果**：174 个测试通过（含 pgserver 嵌入式 Postgres 集成测试、非超级用户 RLS、记忆冲突裁决、规则/LLM 冲突裁决）；30 条合成对话字段级 P/R/F1 = 0.990/1.000/0.995（mock 上限参考），伪造药物/错误剂量/伪造过敏拦截 30/30 × 3；纵向记忆评测召回 F1=1.000、冲突 3/3、重复写入 0、跨患者泄漏 0；LLM 调用链用本地假 OpenAI 服务回归，无需真实 Key。
+5. **结果**：194 个测试通过（含 pgserver 嵌入式 Postgres 集成测试、非超级用户 RLS、记忆冲突裁决、规则/LLM 冲突裁决）；30 条合成对话字段级 P/R/F1 = 0.990/1.000/0.995（mock 上限参考），伪造药物/错误剂量/伪造过敏拦截 30/30 × 3；纵向记忆评测召回 F1=1.000、冲突 3/3、重复写入 0、跨患者泄漏 0；LLM 调用链用本地假 OpenAI 服务回归，无需真实 Key。
 
 ### 0.3 面试官最想听到的三个词
 
@@ -949,7 +949,7 @@ select_dialogue_turns(
 
 **一句话：它是服务端为每次请求生成的线程 ID，用于链路关联和记忆写回去重，不需要也不应该由用户输入。**
 
-- API 层 `thread_id = uuid4().hex`，同时作为响应的 `thread_id` 和状态里的 `case_id`。
+- 会话模式下 `thread_id = session_id`（同时作为 `case_id`、checkpointer 的 thread_id 和响应的 `thread_id`）；无会话历史兼容路径仍可生成新的 case 标识。
 - 记忆写回用它做幂等：同一 case 重复写不重复记录，`case_ids` 只保留最近 50 个。
 - 复核队列条目也记录 `case_id`，便于追溯。
 - 直接调用 `run_emr_graph` 时可显式传，不传则自动生成。
@@ -1002,13 +1002,14 @@ select_dialogue_turns(
 | 类型 | 内容 | 生命周期 | 存储位置 |
 |---|---|---|---|
 | 长期记忆（患者级） | 诊断、过敏、用药、`case_ids` | 跨多次就诊；定稿/批准才更新 | `data/memory/<sha256>.json` |
-| 短期记忆（当前 case） | dialogue、extraction、validation、trace 等 | 单次请求，进程内 | LangGraph 内存 state，无 checkpointer |
-| 会话记忆（未实现） | 多轮追问的上下文 | — | 当前每次请求独立，不保留 |
+| 短期/会话执行状态（已实现） | dialogue、extraction、validation、trace 等 | 单会话，TTL 30 分钟 / 最长 24 小时 | LangGraph checkpointer（JSON 演示模式 `InMemorySaver`；Postgres 模式 `PostgresSaver`），`thread_id=session_id` |
+| 会话缓冲（已实现） | 消息轮次、指南问答历史、抽取摘要 | 随会话过期清理 | `session` / `session_message` 表（JSON 或 Postgres）+ 抽取式历史装配 |
+| 患者长期记忆 | 诊断、过敏、用药等结构化事实 | 跨就诊 | `data/memory/<sha256>.json` 或 Postgres |
 
 - 长期记忆不是"对话记忆"，而是结构化临床事实；注入时只作为"历史约束"，不是本次事实来源。
-- 短期记忆随请求结束消失；`case_id` 只是关联标识，不是可恢复会话。
-- 没有 checkpointer，人工复核中断后不能从原状态恢复。生产建议 Postgres checkpointer + `interrupt()`。
-- 会话管理完整设计（状态机、单一真相源、API、分阶段实施）见 `docs/session_design.md`。
+- 会话是临时过程态：过期/删除后清理消息与 checkpoint，不自动写入长期记忆；只有定稿或医生批准的抽取结果才写回。
+- 人工复核在 `await_review` 节点 `interrupt()` 挂起，会话进入 `waiting_review`；批准/驳回后从原 thread 恢复，不重跑抽取/校验；无会话旧条目保留直接写回兼容路径。
+- 会话管理完整设计见 `docs/session_design.md`；实现包含会话 CRUD、长对话分片、字段级重抽、指南多轮追问、TTL 清理、RBAC 归属校验与告警指标（`tests/test_sessions.py`、`tests/test_api_sessions.py`、`tests/test_session_postgres.py`）。
 - 指南问答也会读长期记忆作为"适用性背景"，但同样不作为指南证据。
 
 依据：`graph/emr_graph.py:51-76`、`memory.py`、`README.md:554`、`docs/architecture.md:113-114`。
@@ -1059,10 +1060,11 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 - 校验：`validation/engine.py` 改为读结构化 item，冲突状态直接映射 critical/major。
 - 配置：`MEMORY_BACKEND=json|postgres`、`MEMORY_DB_URL`、`MEMORY_TTL_DAYS`、`MEMORY_ENCRYPTION_KEY_ID`。
 
-**4. 短期记忆**
+**4. 短期记忆（已实现）**
 
-- LangGraph 接 Postgres checkpointer，`thread_id=case_id`；人工复核用 `interrupt()`，批准后从原状态恢复，而不是重新生成。
-- 多轮追问如果要做，Redis 存会话缓冲（TTL 30 分钟），但只有定稿抽取能进长期记忆。
+- LangGraph 接入 checkpointer（`SESSION_BACKEND=postgres` 使用 PostgresSaver，JSON 演示模式为进程内 `InMemorySaver`），`thread_id=session_id`；人工复核在 `await_review` 用 `interrupt()` 挂起，批准/驳回后从原状态恢复，不重新生成。
+- 多轮问答会话缓冲存 `session_message`（TTL 默认 30 分钟、最长 24 小时），采用抽取式历史装配；不自动晋升长期记忆，只有定稿/批准抽取才写回。
+- 生产化剩余项：独立审计表、静态列加密、`Idempotency-Key`、checkpoint 表 DBA 初始化（`scripts/setup_checkpointer.py`）。
 
 **5. 存储、安全与迁移**
 
@@ -1326,14 +1328,15 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 - `tests/test_validation.py` 覆盖规则误报修复、LLM 异议裁决、证据门槛和降级策略。
 - `tests/test_review_edits.py` 覆盖复核字段修正、删除条目、非法路径/类型和结构校验。
 - `tests/test_api.py` 覆盖复核 PATCH、批准时写回修改后的抽取结果、审计和已处理条目 409。
-- 当前 174 个测试通过；Postgres 集成测试默认用 `pgserver` 启动临时实例，并用非超级用户 `med_app` 连接，验证 RLS 与冲突裁决。
+- `tests/test_sessions.py` / `tests/test_api_sessions.py` / `tests/test_session_postgres.py` 覆盖会话存储、TTL、复核挂起恢复、分片/重抽、指南多轮、权限与 Postgres checkpointer 重建恢复。
+- 当前 194 个测试通过；Postgres 集成测试默认用 `pgserver` 启动临时实例，并用非超级用户 `med_app` 连接，验证 RLS 与冲突裁决。
 
 ### Q61. 当前并发/持久化有什么局限？
 
 **一句话：JSON 文件 + 进程内锁，适合演示；多实例、多用户、崩溃恢复都不够。**
 
 - 记忆和复核队列是本地 JSON，跨进程并发不安全；写入用临时文件原子替换。
-- LangGraph 没有 checkpointer，流程中断不能恢复。
+- 会话已接入 checkpointer：JSON 演示模式使用进程内 `InMemorySaver`（重启丢失），生产需 `SESSION_BACKEND=postgres` + PostgresSaver；会话元数据/消息在 JSON 模式下仍是单文件锁，多实例部署需切 Postgres。
 - `lru_cache` 的 settings/retriever 在配置热更新时需要重启。
 - 生产：Postgres/Redis + 加密 + TTL；LangGraph Postgres checkpointer；异步任务队列。
 
@@ -1356,7 +1359,7 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 - **质量评测（Eval-as-Code）**：30 条合成心血管对话基准（6 场景 × 5 变体，含口语否定/品牌药名/家属称谓挑战集），输出字段级 P/R/F1、clean 误报率、伪造药物/剂量/过敏注入拦截率（0.990/1.000/0.995、误报 0/30、拦截 90/90）；纵向记忆评测覆盖召回、冲突检出、幂等、跨患者隔离（F1=1.000、冲突 3/3、重复写入 0、泄漏 0）；本地假 OpenAI 兼容服务回归完整 LLM 调用链，无需真实 Key。
 
-- **工程可靠性**：174 项 pytest 全绿，覆盖 API、状态机、工具失败分支、安全、规则/LLM 冲突裁决与数据库集成（pgserver 嵌入式 PostgreSQL + 非超级用户验证 RLS）；工具统一 `ToolResult` 状态机与超时控制；LLM 调用前 token 预算校验，长对话抽取式压缩且证据轮次无条件保留；离线 mock 与 `ALLOW_MOCK_FALLBACK=false` 生产开关；迁移幂等，双写 → 影子读比对 → 按租户灰度切读，配置级回滚。
+- **工程可靠性**：194 项 pytest 全绿，覆盖 API、状态机、工具失败分支、安全、规则/LLM 冲突裁决与数据库集成（pgserver 嵌入式 PostgreSQL + 非超级用户验证 RLS）；工具统一 `ToolResult` 状态机与超时控制；LLM 调用前 token 预算校验，长对话抽取式压缩且证据轮次无条件保留；离线 mock 与 `ALLOW_MOCK_FALLBACK=false` 生产开关；迁移幂等，双写 → 影子读比对 → 按租户灰度切读，配置级回滚。
 
 边界：项目没有接 CI，所以表述用"可重复回归 / 可作为发布前门禁"，不要说"CI 自动门禁"；评测集是合成数据，不要说成临床验证。
 
@@ -1453,7 +1456,7 @@ CREATE TABLE memory_item (           -- 当前态投影，可重建
 
 | 项目 | 数值 |
 |---|---|
-| 测试数 | 174 passed |
+| 测试数 | 194 passed |
 | 评测集 | 30 条合成对话（6 场景 × 5 变体） |
 | mock 字段级 P/R/F1 | 0.990 / 1.000 / 0.995 |
 | hard 子集 P/R/F1 | 0.948 / 0.779 / 0.855 |
