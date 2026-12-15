@@ -1008,6 +1008,7 @@ select_dialogue_turns(
 - 长期记忆不是"对话记忆"，而是结构化临床事实；注入时只作为"历史约束"，不是本次事实来源。
 - 短期记忆随请求结束消失；`case_id` 只是关联标识，不是可恢复会话。
 - 没有 checkpointer，人工复核中断后不能从原状态恢复。生产建议 Postgres checkpointer + `interrupt()`。
+- 会话管理完整设计（状态机、单一真相源、API、分阶段实施）见 `docs/session_design.md`。
 - 指南问答也会读长期记忆作为"适用性背景"，但同样不作为指南证据。
 
 依据：`graph/emr_graph.py:51-76`、`memory.py`、`README.md:554`、`docs/architecture.md:113-114`。

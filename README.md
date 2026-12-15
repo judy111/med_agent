@@ -713,6 +713,7 @@ scripts/
 
 - [分层多智能体架构](docs/architecture.md)
 - [RAG + 患者病历融合路线图](docs/guideline_patient_fusion_roadmap.md)
+- [会话管理设计](docs/session_design.md)
 - [安全护栏](docs/safety.md)
 - [指南 RAG 工程细节](docs/rag.md)
 - [评估集与指标](docs/eval.md)

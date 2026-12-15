@@ -111,12 +111,13 @@ LLM-backed tool 的内部流程固定，不能自主选择其他工具；自治�
 
 - 可选 LLM planner：只输出结构化提案，由确定性策略校验；
 - 抽取 section 并行扇出：`Send` + 确定性合并，先做 shadow 对比；
-- Checkpointer + `interrupt()`：人工复核可恢复；
+- Checkpointer + `interrupt()`：人工复核可恢复（设计见 [会话管理设计](session_design.md)）；
 - 每工具预算/超时配置化；
 - RAG 重排、claim-level 引用校验。
 
 ## 相关文档
 
 - [RAG + 患者病历融合路线图](guideline_patient_fusion_roadmap.md)
+- [会话管理设计](session_design.md)
 - [安全护栏](safety.md)
 - [指南 RAG 工程细节](rag.md)
